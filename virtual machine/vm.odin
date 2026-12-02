@@ -1,0 +1,565 @@
+package vm
+
+import type "../type"
+
+import "core:fmt"
+import "core:strings"
+import "core:mem"
+import vmem "core:mem/virtual"
+
+Init_Num_Frames :: 64
+Bytes_Per_Frame :: 1024
+Init_Stack_Size :: Init_Num_Frames * Bytes_Per_Frame
+
+Call_Frame :: struct {
+    function: ^type.Function,
+    window:   []type.Value,
+    ip:       int,
+    top:      int,
+    base:     int,
+}
+
+Call_Info :: struct {
+    exit_on_return: bool,
+    base:           int,
+}
+
+top_call_info :: proc(vm: ^VM) -> (frame: ^Call_Info) {
+    return &vm.call_info[len(vm.call_info) - 1]
+}
+
+add_call_info :: proc(vm: ^VM, exit_on_return: bool, base: int) {
+    append(&vm.call_info, {exit_on_return, base - 1})
+}
+
+// requires that the call_info for the stack frame has been added to the linked list
+push_call_frame :: proc(vm: ^VM, function: ^type.Function) {
+    if len(vm.frames) > 0 {
+        current_frame := top_frame(vm)
+        call_info := top_call_info(vm)
+        append(&vm.frames, Call_Frame{
+            function = function,
+            window = current_frame.window[call_info.base:],
+            top = current_frame.top - call_info.base,
+            base = call_info.base,
+        })
+    } else {
+        append(&vm.frames, Call_Frame{
+            function = function,
+            window = vm.stack[:],
+            top = 1,
+        })
+    }
+}
+
+pop_call_frame_and_info :: proc(vm: ^VM) {
+    pop(&vm.frames)
+    pop(&vm.call_info)
+}
+
+top_frame :: proc(vm: ^VM) -> (frame: ^Call_Frame) {
+    return &vm.frames[len(vm.frames) - 1]
+}
+
+stack_top :: proc(vm: VM) -> int {
+    if len(vm.frames) == 0 do return 0
+    f := vm.frames[len(vm.frames) - 1]
+    return f.base + f.top
+}
+
+Global :: struct {
+    name:  ^type.String,
+    value: type.Value,
+}
+
+Environment :: struct {
+    globals:   [dynamic]type.Value,
+    enclosing: ^Environment,
+}
+
+add_environment :: proc(vm: ^VM, globals: [dynamic]type.Value) {
+    env := new(Environment)
+    // bug squashed: set enclosing to nil -> segfault
+    env^ = Environment{globals, vm.env}
+    vm.env = env
+}
+
+remove_environment :: proc(vm: ^VM) {
+    current := vm.env
+    vm.env = current.enclosing
+    free(current)
+}
+
+VM :: struct {
+    frames:     [dynamic]Call_Frame,
+    call_info:  [dynamic]Call_Info,
+    stack:      [dynamic]type.Value,
+    strings:    type.String_Interner,
+    using env:  ^Environment,
+    constants:  Constant_Objects,
+    gc_objects: GC_Objects,
+}
+
+@require_results
+init :: proc(vm: ^VM, allocator := context.allocator) -> mem.Allocator_Error {
+    vm.stack         = make([dynamic]type.Value, Init_Stack_Size, allocator)
+    vm.call_info     = make([dynamic]Call_Info, 0, Init_Num_Frames, allocator)
+    vm.frames        = make([dynamic]Call_Frame, 0, Init_Num_Frames, allocator)
+    vm.strings       = make(map[^type.String]type.Nil, 32, allocator)
+
+    vmem.arena_init_growing(&vm.constants.arena) or_return
+    vm.constants.allocator = vmem.arena_allocator(&vm.constants.arena)
+    vm.constants.alloc_proc = allocate_constant
+
+    vm.gc_objects.allocator = allocator
+    vm.gc_objects.alloc_proc = allocate_gc_object
+    vm.gc_objects.grey_stack = make([dynamic]^type.Obj, allocator)
+    vm.gc_objects.vm = vm
+
+    return nil
+}
+
+deinit :: proc (vm: ^VM) {
+    free_gc_objects(vm.gc_objects)
+    delete(vm.stack)
+    delete(vm.frames)
+    delete(vm.call_info)
+    delete(vm.strings)
+    vmem.arena_destroy(&vm.constants.arena)
+}
+
+run :: proc(vm: ^VM) -> (ok: bool) {
+    frame := top_frame(vm)
+    FDE: for {
+        current_instruction := type.OpCode(read_byte(frame))
+        switch current_instruction {
+        case .Return:
+            exit := _return(vm, frame, read_byte)
+            if exit do return true
+            frame = top_frame(vm)
+
+        case .Return_16:
+            exit := _return(vm, frame, read_2_bytes)
+            if exit do return true
+            frame = top_frame(vm)
+
+        case .Pop:
+            pop_stack(frame)
+
+        case .Set_Top:
+            top := read_byte(frame)
+            frame.top = int(top)
+
+        case .Set_Top_16:
+            top := read_2_bytes(frame)
+            frame.top = int(top)
+
+        case .Constant:
+            const := read_constant(frame)
+            push_stack(frame, const)
+
+        case .Constant_16:
+            const := read_constant_16(frame)
+            push_stack(frame, const)
+
+        case .Get_Local:
+            slot := read_byte(frame)
+            //assert(int(slot) < frame.top)
+            push_stack(frame, frame.window[slot])
+
+        case .Get_Local_16:
+            slot := read_2_bytes(frame)
+            push_stack(frame, frame.window[slot])
+
+        case .Get_Global:
+            slot := read_byte(frame)
+            push_stack(frame, vm.globals[slot])
+
+        case .Get_Global_16:
+            slot := read_2_bytes(frame)
+            push_stack(frame, vm.globals[slot])
+
+        case .Set_Local:
+            slot := read_byte(frame)
+            frame.window[slot] = pop_stack(frame)
+
+        case .Set_Local_16:
+            slot := read_2_bytes(frame)
+            frame.window[slot] = pop_stack(frame)
+
+        case .Set_Global:
+            slot := read_byte(frame)
+            vm.globals[slot] = pop_stack(frame)
+
+        case .Set_Global_16:
+	        slot := read_2_bytes(frame)
+	        vm.globals[slot] = pop_stack(frame)
+
+        case .Equal:
+            b1 := pop_stack(frame)
+            b2 := pop_stack(frame)
+            push_stack(frame, type.values_equal(b1, b2))
+
+        case .Not_Equal:
+            b1 := pop_stack(frame)
+            b2 := pop_stack(frame)
+            push_stack(frame, !type.values_equal(b1, b2))
+
+        case .Greater,
+            .Greater_Equal,
+            .Less,
+            .Less_Equal,
+            .Not,
+            .Add,
+            .Subtract,
+            .Multiply,
+            .Divide:
+            a, b := pop_stack(frame), pop_stack(frame)
+
+            if type.is_int(a) && type.is_int(b) &&
+                current_instruction != .Divide {
+                push_stack(frame, binary_operation(b.(i64), a.(i64), current_instruction))
+
+            } else if type.is_number(a) && type.is_number(b) {
+                f1 := type.to_float(a)
+                f2 := type.to_float(b)
+                push_stack(frame, binary_operation(f2, f1, current_instruction))
+
+            } else if type.is_string(a) && type.is_string(b) {
+                if current_instruction != .Add {
+                    runtime_error(vm, "can only add strings.")
+                }
+                a_string := type.get_string(type.to_string(a))
+                b_string := type.get_string(type.to_string(b))
+                chars := strings.concatenate([]string{a_string, b_string}, context.temp_allocator)
+                str, err := type.create_string(&vm.strings, chars, &vm.gc_objects.store)
+                if err != nil {
+                    panic("Unable to concatenate string: ran out of memory")
+                }
+                push_stack(frame, str)
+
+            } else {
+                runtime_error(
+                    vm, "Operands must be a pair of numbers or strings, got '%s' and '%s'.",
+                    type.get_type(b), type.get_type(a)
+                )
+                return false
+            }
+
+        case .Get_Field:
+            field, kv_store := pop_stack(frame), pop_stack(frame)
+            validate_field_selector(vm, kv_store, field) or_return
+
+            obj := kv_store.(^type.Obj)
+            #partial switch obj.type {
+            case .Module:
+                module := cast(^type.Module)obj
+                push_stack(frame, module.values[type.to_string(field)])
+            case:
+                runtime_error(vm, "Invalid type for field selector expression '%s'.", type.get_type(obj))
+                return false
+            }
+
+        case .Set_Field:
+            field := pop_stack(frame)
+            kv_store := pop_stack(frame)
+            value := pop_stack(frame)
+            validate_field_selector(vm, kv_store, field) or_return
+
+            obj := kv_store.(^type.Obj)
+            #partial switch obj.type {
+            case .Module:
+                module := cast(^type.Module)obj
+                module.values[type.to_string(field)] = value
+            case:
+                runtime_error(vm, "Invalid type for field selector expression '%s'.", type.get_type(obj))
+                return false
+            }
+
+        case .Index:
+            index := pop_stack(frame)
+            value := pop_stack(frame)
+            obj, ok := value.(^type.Obj)
+            if !ok || (obj.type != .List && obj.type != .Dictionary) {
+                runtime_error(vm, "can't index a value of type '%s'.", type.get_type(value))
+                return false
+            }
+
+            #partial switch obj.type {
+            case .List:
+                i, is_int := index.(i64)
+                if !is_int {
+                    runtime_error(vm, "type of index must be 'int', got '%s'.", type.get_type(index))
+                    return false
+                }
+                list := cast(^type.List)obj
+                if i < 0 || int(i) >= len(list.elements) {
+                    runtime_error(vm, "Bounds check failed: index %d out of range 0..<%d.", i, len(list.elements) - 1)
+                    return false
+                }
+                push_stack(frame, list.elements[i])
+            case .Dictionary:
+                dict := cast(^type.Dictionary)obj
+                push_stack(frame, dict.values[index])
+            }
+
+        case .Init_Dict:
+            num_kv_pairs := int(read_byte(frame))
+            initialise_dictionary(vm, frame, num_kv_pairs) or_return
+
+        case .Init_Dict_16:
+            num_kv_pairs := int(read_2_bytes(frame))
+            initialise_dictionary(vm, frame, num_kv_pairs) or_return
+
+        case .Init_List:
+            num_elems := int(read_byte(frame))
+            initialise_list(vm, frame, num_elems) or_return
+
+        case .Init_List_16:
+            num_elems := int(read_2_bytes(frame))
+            initialise_list(vm, frame, num_elems) or_return
+
+        case .Negate:
+            value := pop_stack(frame)
+            #partial switch v in value {
+            case i64: push_stack(frame, -v)
+            case f64: push_stack(frame, -v)
+            case:
+                runtime_error(vm, "cant negate non-number value")
+                return false
+            }
+
+        case .Jump:
+            offset := read_2_bytes(frame)
+            frame.ip += int(offset)
+
+        case .Jump_If_False:
+            offset := read_2_bytes(frame)
+            if is_falsey(peek(frame)) {
+                frame.ip += int(offset)
+            }
+            pop_stack(frame)
+
+        case .And:
+            offset := read_2_bytes(frame)
+            if is_falsey(peek(frame)) {
+                frame.ip += int(offset)
+            } else do pop_stack(frame)
+
+        case .Or:
+            offset := read_2_bytes(frame)
+            if is_falsey(peek(frame)) {
+                pop_stack(frame)
+            } else {
+                frame.ip += int(offset)
+            }
+
+        case .Loop:
+            offset := read_2_bytes(frame)
+            frame.ip -= int(offset)
+
+        case .Pre_Call:
+            callee := frame.window[frame.top - 1]
+            obj, is_obj := callee.(^type.Obj);
+            if is_obj && (obj.type == .Function || obj.type == .Native_Function) {
+                add_call_info(vm, false, frame.top)
+            } else {
+                runtime_error(vm, "Attempted to call non-callable value of type '%s'.", type.get_type(callee))
+                return false
+            }
+
+        case .Call:
+            if len(vm.frames) == Init_Num_Frames {
+                runtime_error(vm, "Stack overflow.")
+                return false
+            }
+
+            call_info := top_call_info(vm)
+            append(&vm.frames, Call_Frame{
+                window = frame.window[call_info.base:],
+                // bug squashed: forget to subtract base from top,
+                // meaning that the top idx was artificially high
+                top = frame.top - call_info.base,
+                base = call_info.base,
+            })
+
+            new_frame := top_frame(vm)
+            callee := frame.window[call_info.base].(^type.Obj)
+
+            arg_count := frame.top - call_info.base - 1
+
+            #partial switch callee.type {
+            case .Function:
+                function := cast(^type.Function)callee
+                if arg_count != function.arity {
+                    runtime_error(vm, "Expected %i arguments, got %i.", function.arity, arg_count)
+                    return false
+                }
+                new_frame.function = function
+
+            case .Native_Function:
+                native := cast(^type.Native_Function)callee
+                results, err := native.function(frame.window[frame.top-arg_count:frame.top])
+                if message, ok := err.(string); ok {
+                    runtime_error(vm, message)
+                    return false
+                }
+                copy(new_frame.window, results)
+                pop_call_frame_and_info(vm)
+                frame.top = frame.top - arg_count + len(results)
+            }
+
+            frame = top_frame(vm)
+        }
+
+        free_all(context.temp_allocator)
+    }
+    return true
+}
+
+push_stack :: proc(frame: ^Call_Frame, value: type.Value) {
+    frame.window[frame.top] = value
+    frame.top += 1
+}
+
+pop_stack :: proc(frame: ^Call_Frame) -> type.Value {
+    frame.top -= 1
+    return frame.window[frame.top]
+    //v: Value
+    //pop_stack_asm(&frame.window[0], &frame.top, &v)
+    //return v
+}
+
+@(private="file")
+peek :: proc(frame: ^Call_Frame) -> type.Value {
+    // bug squashed: missing the -1 means nil value is returned as top points to next free space
+    //return vm.stack[vm.stack_top - 1]
+    return frame.window[frame.top - 1]
+}
+
+read_byte :: proc(frame: ^Call_Frame) -> byte {
+    b := frame.function.chunk.code[frame.ip]
+    frame.ip += 1
+    return b
+}
+
+read_2_bytes :: proc(frame: ^Call_Frame) -> u16 {
+    b1 := u16(read_byte(frame))
+    b2 := u16(read_byte(frame))
+    // bug squashed: vm.ip += 2 -- caused the ip to increment too far as already incremented by read_byte
+    return (b1 << 8) | b2
+}
+
+read_constant :: proc(frame: ^Call_Frame) -> type.Value {
+    return frame.function.chunk.constants[read_byte(frame)]
+}
+
+read_constant_16 :: proc(frame: ^Call_Frame) -> type.Value {
+    return frame.function.chunk.constants[read_2_bytes(frame)]
+}
+
+@require_results
+_return :: proc(vm: ^VM, current: ^Call_Frame, read: proc(^Call_Frame) -> $T) -> (exit: bool)
+    where T == u8 || T == u16 {
+    v1 := int(read_byte(current))
+    n := current.top - v1
+    copy(current.window[:n], current.window[current.top-n:current.top])
+
+    call_info := top_call_info(vm)
+    pop_call_frame_and_info(vm)
+    if call_info.exit_on_return do return true
+
+    frame := top_frame(vm)
+    frame.top = current.base + n
+    return false
+}
+
+binary_operation :: proc(a, b: $T, op: type.OpCode) -> type.Value 
+    where T == f64 || T == i64 {
+    #partial switch op {
+        case .Add:           return a + b
+        case .Subtract:      return a - b
+        case .Divide:        return a / b
+        case .Multiply:      return a * b
+        case .Greater:       return a > b
+        case .Less:          return a < b
+        case .Greater_Equal: return a >= b
+        case .Less_Equal:    return a <= b
+        case: panic("invalid binary operator")
+    }
+    return nil
+}
+
+is_falsey :: proc(value: type.Value) -> bool {
+    _, is_nil := value.(type.Nil)
+    b, is_bool := value.(bool)
+    return is_nil || (is_bool && !b)
+}
+
+@require_results
+validate_field_selector :: proc(vm: ^VM, kv_store, field: type.Value) -> bool {
+    if type.is_object(kv_store) && type.is_string(field) do return true
+    runtime_error(vm, "Invalid types for selector expression, '%s' and '%s'", kv_store, field)
+    return false
+}
+
+@require_results
+initialise_dictionary :: proc(vm: ^VM, frame: ^Call_Frame, num_kv_pairs: int) -> bool {
+    num_items := num_kv_pairs * 2
+    dict, err := type.create_dict(num_kv_pairs, &vm.gc_objects.store)
+    if err != nil {
+        runtime_error(vm, "unable to allocate dict object: %s", err)
+        return false
+    }
+
+    // changed the loop so that the items are added in the order that they are written
+    // for i in 0 ..< num_kv_pairs {
+    //    value := pop_stack(frame)
+    //    key := pop_stack(frame)
+
+    for i := num_items; i > 0; i -= 2 {
+        key := frame.window[frame.top - i]
+        value := frame.window[frame.top - i + 1]
+        dict.values[key] = value
+    }
+    frame.top -= num_items
+    push_stack(frame, dict)
+    return true
+}
+
+@require_results
+initialise_list :: proc(vm: ^VM, frame: ^Call_Frame, num_elems: int) -> bool {
+    list, err := type.create_list(num_elems, &vm.gc_objects.store)
+    if err != nil {
+        runtime_error(vm, "unable to allocate list object: %s", err)
+        return false
+    }
+
+    for i := num_elems; i > 0; i -= 1 {
+        elem := frame.window[frame.top - i]
+        append(&list.elements, elem)
+    }
+    frame.top -= num_elems
+    push_stack(frame, list)
+    return true
+}
+
+runtime_error :: proc(vm: ^VM, message: string, args: ..any) {
+    frame := top_frame(vm)
+    fmt.eprintfln(message, ..args)
+
+    for &frame in vm.frames[:len(vm.frames)] {
+        function := frame.function
+        line, _ := type.get_line(frame.function.chunk, frame.ip)
+
+        fmt.eprintf("[line %d] in ", line)
+        if type.get_string(frame.function.name) == "" {
+            fmt.eprintln("<script>")
+        } else {
+            fmt.eprintfln("%s()", type.get_string(frame.function.name))
+        }
+    }
+
+    resize(&vm.frames, 0)
+    resize(&vm.call_info, 0)
+}
