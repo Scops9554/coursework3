@@ -3,7 +3,7 @@ package main
 import "parser"
 import "type"
 import "compiler"
-import virtual_machine "virtual machine"
+import VM "vm"
 
 import "core:os"
 import "core:io"
@@ -53,7 +53,7 @@ define_builtins :: proc(c: ^compiler.Compile_Context) {
         }
     )
 
-    compiler.define_builtin_function(c, "input",
+    when false do compiler.define_builtin_function(c, "input",
         proc(args: []type.Value) -> (results: []type.Value, err: Maybe(string)) {
             _print(args, end="")
 
@@ -72,7 +72,8 @@ define_builtins :: proc(c: ^compiler.Compile_Context) {
                 bytes, _ := utf8.encode_rune(char)
                 append(&buf, ..bytes[:size])
             }
-            return nil, nil
+            input, e := type.create_string()
+            return {string(buf[:])}, nil
         }
     )
 
@@ -107,7 +108,7 @@ define_builtins :: proc(c: ^compiler.Compile_Context) {
             add_call_info(true, frame.top)
             push_call_frame(code)
 
-            virtual_machine.add_environment(script_ctx.comp_ctx.globals)
+            VM.add_environment(script_ctx.comp_ctx.globals)
             defer remove_environment()
 
             run() or_return

@@ -10,7 +10,7 @@ Value :: union {
     f64,
     bool,
     Nil,
-    ^Obj,
+    ^Object,
 }
 
 Nil :: struct {}
@@ -50,8 +50,8 @@ values_equal :: proc(a, b: Value) -> (eq: bool) {
     case Nil:
         bval, ok := b.(Nil)
         return ok
-    case ^Obj:
-        return at == b.(^Obj)
+    case ^Object:
+        return at == b.(^Object)
     }
     return false
 }
@@ -89,24 +89,12 @@ _write_value :: proc(sb: ^strings.Builder, value: Value, strings_marked := false
     case f64:  strings.write_f64(sb, v, 'f')
     case i64:  strings.write_i64(sb, v)
 
-    case ^Obj:
+    case ^Object:
         switch v.type {
         case .String:
             if strings_marked do strings.write_byte(sb, '\'')
             strings.write_string(sb, get_string(cast(^String)v))
             if strings_marked do strings.write_byte(sb, '\'')
-
-        case .Function:
-            func := cast(^Function)v
-            __crocodile(sb, "fn", get_string(func.name))
-
-        case .Native_Function:
-            func := cast(^Native_Function)v
-            __crocodile(sb, "fn", get_string(func.name))
-
-        case .Module:
-            module := cast(^Module)v
-            __crocodile(sb, "module", get_string(module.name))
 
         case .Dictionary:
             dict := cast(^Dictionary)v
@@ -134,6 +122,22 @@ _write_value :: proc(sb: ^strings.Builder, value: Value, strings_marked := false
                 }
             }
             strings.write_byte(sb, ']')
+
+        case .Type:
+
+        case .Type_Instance:
+
+        case .Function:
+            func := cast(^Function)v
+            __crocodile(sb, "fn", get_string(func.name))
+
+        case .Native_Function:
+            func := cast(^Native_Function)v
+            __crocodile(sb, "fn", get_string(func.name))
+
+        case .Module:
+            module := cast(^Module)v
+            __crocodile(sb, "module", get_string(module.name))
         }
     }
 }
@@ -145,7 +149,7 @@ get_type :: proc(value: Value, end := "\n") -> string {
     case f64:  return "float"
     case i64:  return "int"
 
-    case ^Obj:
+    case ^Object:
         switch v.type {
         case .String:
             return "string"
@@ -157,6 +161,11 @@ get_type :: proc(value: Value, end := "\n") -> string {
             return "dict"
         case .List:
             return "list"
+        case .Type:
+            return "type"
+        case .Type_Instance:
+            type := cast(^Type_Instance)v
+            return get_string(type.base.name)
         }
     }
 

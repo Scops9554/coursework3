@@ -7,29 +7,28 @@ import "core:mem"
 
 GC_Objects :: struct {
     using store: type.Obj_Store(GC_Objects),
-    next:        ^type.Obj,
+    next:        ^type.Object,
     allocations: u32,
     mark:        bool,
     count:       u32,
     heap_size:   u32,
     next_sweep:  u32,
-    grey_stack:  [dynamic]^type.Obj,
+    grey_stack:  [dynamic]^type.Object,
     vm:          ^VM,
 }
 
 @require_results
 allocate_gc_object :: proc(
     size: int,
-    tag: type.Type,
+    tag: type.Object_Type,
     gc: ^GC_Objects,
-) -> (obj: ^type.Obj, err: mem.Allocator_Error) {
-    assert(size > 0)
+) -> (obj: ^type.Object, err: mem.Allocator_Error) {
     if ODIN_DEBUG || gc.heap_size >= gc.next_sweep {
         collect_garbage(gc.vm)
     }
 
-    obj = cast(^type.Obj)mem.alloc(size, allocator=gc.allocator) or_return
-    obj^ = type.Obj{tag, gc.mark, gc.next, &gc.allocator}
+    obj = cast(^type.Object)mem.alloc(size, allocator=gc.allocator) or_return
+    obj^ = type.Object{tag, gc.mark, gc.next, &gc.allocator}
 
     gc.next = obj
     gc.count += 1
@@ -49,7 +48,7 @@ free_gc_objects :: proc(gc: GC_Objects) {
     }
 }
 
-free_object :: proc(unreached: ^type.Obj) {
+free_object :: proc(unreached: ^type.Object) {
     switch unreached.type {
     case .String, .Native_Function:
         free(unreached)
@@ -69,17 +68,21 @@ free_object :: proc(unreached: ^type.Obj) {
         m := cast(^type.List)unreached
         delete(m.elements)
         free(m)
+    case .Type:
+        unimplemented()
+    case .Type_Instance:
+        unimplemented()
     }
 }
 
 collect_garbage :: proc(vm: ^VM) {
     mark_value :: proc(vm: ^VM, value: type.Value) {
-        if v, ok := value.(^type.Obj); ok {
+        if v, ok := value.(^type.Object); ok {
             mark_object(vm, v)
         }
     }
 
-    mark_object :: proc(vm: ^VM, obj: ^type.Obj) {
+    mark_object :: proc(vm: ^VM, obj: ^type.Object) {
         if obj == nil do return
         obj.mark = vm.gc_objects.mark
         append(&vm.gc_objects.grey_stack, obj)
@@ -130,10 +133,14 @@ collect_garbage :: proc(vm: ^VM) {
             for &elem in list.elements {
                 mark_value(vm, elem)
             }
+        case .Type:
+            unimplemented()
+        case .Type_Instance:
+            unimplemented()
         }
     }
 
-    previous: ^type.Obj = nil
+    previous: ^type.Object = nil
     current := vm.gc_objects.next
 
     // delete unmarked objects

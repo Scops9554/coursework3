@@ -29,14 +29,14 @@ Token_Type :: enum u32 {
     // Statement keywords
     Case, Elif, Else, End, For,
     Proc, Do, If, Let, Switch, Use,
-    Struct, Return, While, Then,
+    Type, Return, While, Then,
 }
 
 Position :: struct {
-    file:  string,
-    line:  u32,
-    start: u32,
-    end:   u32,
+    source_file:  string,
+    line:         u32,
+    start:        u32,
+    end:          u32,
 }
 
 Token :: struct {
@@ -49,5 +49,5 @@ token_equal :: proc(t1, t2: Token) -> bool {
 }
 
 lexeme :: proc(token: Token) -> string {
-    return token.file[token.start:token.end]
+    return token.source_file[token.start:token.end]
 }

@@ -99,15 +99,12 @@ check_lexeme :: proc(lexer: ^Tokeniser, lexeme: string) -> Token {
     case 'o': return resolve_lexeme(lexer, .Or,     lexeme[1:], "r")
     case 'p': return resolve_lexeme(lexer, .Proc,   lexeme[1:], "roc")
     case 'r': return resolve_lexeme(lexer, .Return, lexeme[1:], "eturn")
-    case 's':
-        switch lexeme[1] {
-        case 't': return resolve_lexeme(lexer, .Struct, lexeme[2:], "ruct")
-        case 'w': return resolve_lexeme(lexer, .Switch, lexeme[2:], "itch")
-        }
+    case 's': return resolve_lexeme(lexer, .Switch, lexeme[1:], "witch")
     case 't':
         switch lexeme[1] {
         case 'h': return resolve_lexeme(lexer, .Then, lexeme[2:], "en")
         case 'r': return resolve_lexeme(lexer, .True, lexeme[2:], "ue")
+        case 'y': return resolve_lexeme(lexer, .Type, lexeme[2:], "pe")
         }
     case 'u': return resolve_lexeme(lexer, .Use, lexeme[1:], "se")
     case 'w': return resolve_lexeme(lexer, .While,  lexeme[1:], "hile")

@@ -3,7 +3,7 @@ package main
 import "type"
 import "parser"
 import "compiler"
-import virtual_machine "virtual machine"
+import "vm"
 
 import "core:os"
 import "core:fmt"
@@ -20,7 +20,7 @@ script_context_init :: proc(
     ctx: ^Script_Context,
     source: string,
     interner: ^type.String_Interner,
-    constants: ^virtual_machine.Constant_Objects,
+    constants: ^type.Constant_Objects,
     allocator := context.allocator
 ) {
     parser.parser_init(&ctx.parser, source, allocator)
@@ -66,30 +66,30 @@ main :: proc() {
         }
     }
 
-    vm := virtual_machine.VM{}
-    if virtual_machine.init(&vm) != nil {
+    vmachine := vm.VM{}
+    if vm.init(&vmachine) != nil {
         fmt.eprintln("Failed to initialise the VM")
         os.exit(1)
     }
-    defer virtual_machine.deinit(&vm)
+    defer vm.deinit(&vmachine)
 
     relative_path := "code.phy" when true || ODIN_DEBUG else os.args[1]
 
     script_ctx := Script_Context{}
     script_context_init(
-        &script_ctx, read_source_file(relative_path), &vm.strings, &vm.constants, context.allocator
+        &script_ctx, read_source_file(relative_path), &vmachine.strings, &vmachine.constants, context.allocator
     )
     defer script_context_deinit(&script_ctx)
 
     function, ok := _load(&script_ctx)
     if !ok do return
 
-    virtual_machine.add_environment(&vm, script_ctx.comp_ctx.globals)
-    defer virtual_machine.remove_environment(&vm)
+    vm.add_environment(&vmachine, script_ctx.comp_ctx.globals)
+    defer vm.remove_environment(&vmachine)
 
-    virtual_machine.add_call_info(&vm, true, 0)
-    vm.stack[0] = function
-    virtual_machine.push_call_frame(&vm, function)
+    vm.add_call_info(&vmachine, true, 0)
+    vmachine.stack[0] = function
+    vm.push_call_frame(&vmachine, function)
 
-    virtual_machine.run(&vm)
+    vm.run(&vmachine)
 }

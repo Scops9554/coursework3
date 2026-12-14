@@ -2,3 +2,4 @@ let list = [0, 1, 2, 3, 4, 5];
 print(list);
 let that = {1: 2, 3: 4};
 print(that);
+print(!12345);

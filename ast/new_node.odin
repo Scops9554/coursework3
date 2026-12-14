@@ -2,11 +2,11 @@ package ast
 
 import "../lexer"
 
-new_procedure_decl :: proc(fn_tok, name: lexer.Token, parameters: [dynamic]lexer.Token, body: ^Block_Stmt, return_arity: int) -> ^Procedure_Decl {
+new_procedure_decl :: proc(fn_tok, name: lexer.Token, parameters: [dynamic]lexer.Token, body: ^Block_Stmt) -> ^Procedure_Decl {
     decl := new(Procedure_Decl)
     decl^ = Procedure_Decl{
         {.Procedure_Decl, fn_tok, fn_tok.start, body.end},
-        fn_tok, name, parameters, body, return_arity,
+        fn_tok, name, parameters, body,
     }
     return decl
 }

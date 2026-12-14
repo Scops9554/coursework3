@@ -2,21 +2,6 @@ package type
 
 import "core:mem"
 
-Native_Function_Proc :: #type proc(args: []Value) -> ([]Value, Maybe(string))
-
-Native_Function :: struct {
-    using obj: Obj,
-    name:      ^String,
-    function:  Native_Function_Proc,
-}
-
-Function :: struct {
-    using header: Obj,
-    chunk:        Chunk,
-    arity:   int,
-    name:         ^String,
-}
-
 OpCode :: enum u8 {
     Constant,
     Constant_16,

@@ -7,6 +7,7 @@ Node :: ^Node_Header
 Node_Type :: enum u8 {
     Procedure_Decl,
     Variable_Decl,
+    Type_Decl,
 
     Bad_Stmt,
     Use_Stmt,
@@ -45,7 +46,6 @@ Procedure_Decl :: struct {
     name:         lexer.Token,
     parameters:   [dynamic]lexer.Token,
     body:         ^Block_Stmt,
-    return_arity: int,
 }
 
 Variable_Decl :: struct {
@@ -54,6 +54,13 @@ Variable_Decl :: struct {
     names:  [dynamic]Node,
     equal:  lexer.Token,
     values: [dynamic]Node,
+}
+
+Type_Declaration :: struct {
+    using _: Node_Header,
+    name:    lexer.Token,
+    params:  [dynamic]lexer.Token,
+    fields:  [dynamic]Node,
 }
 
 Bad_Node :: struct {

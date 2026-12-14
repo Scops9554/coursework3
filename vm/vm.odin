@@ -96,7 +96,7 @@ VM :: struct {
     stack:      [dynamic]type.Value,
     strings:    type.String_Interner,
     using env:  ^Environment,
-    constants:  Constant_Objects,
+    constants:  type.Constant_Objects,
     gc_objects: GC_Objects,
 }
 
@@ -109,11 +109,11 @@ init :: proc(vm: ^VM, allocator := context.allocator) -> mem.Allocator_Error {
 
     vmem.arena_init_growing(&vm.constants.arena) or_return
     vm.constants.allocator = vmem.arena_allocator(&vm.constants.arena)
-    vm.constants.alloc_proc = allocate_constant
+    vm.constants.alloc_proc = type.allocate_constant
 
     vm.gc_objects.allocator = allocator
     vm.gc_objects.alloc_proc = allocate_gc_object
-    vm.gc_objects.grey_stack = make([dynamic]^type.Obj, allocator)
+    vm.gc_objects.grey_stack = make([dynamic]^type.Object, allocator)
     vm.gc_objects.vm = vm
 
     return nil
@@ -132,6 +132,15 @@ run :: proc(vm: ^VM) -> (ok: bool) {
     frame := top_frame(vm)
     FDE: for {
         current_instruction := type.OpCode(read_byte(frame))
+
+        when ODIN_DEBUG {
+            for thing in frame.window[:frame.top] {
+                type.print_value(thing, end=" ")
+            }
+            fmt.println()
+            fmt.println(current_instruction)
+        }
+
         switch current_instruction {
         case .Return:
             exit := _return(vm, frame, read_byte)
@@ -205,11 +214,11 @@ run :: proc(vm: ^VM) -> (ok: bool) {
             b2 := pop_stack(frame)
             push_stack(frame, !type.values_equal(b1, b2))
 
+        // bug squashed: put not as a binary operator when it was a unary operator -> using it would cause an error
         case .Greater,
             .Greater_Equal,
             .Less,
             .Less_Equal,
-            .Not,
             .Add,
             .Subtract,
             .Multiply,
@@ -250,7 +259,7 @@ run :: proc(vm: ^VM) -> (ok: bool) {
             field, kv_store := pop_stack(frame), pop_stack(frame)
             validate_field_selector(vm, kv_store, field) or_return
 
-            obj := kv_store.(^type.Obj)
+            obj := kv_store.(^type.Object)
             #partial switch obj.type {
             case .Module:
                 module := cast(^type.Module)obj
@@ -266,7 +275,7 @@ run :: proc(vm: ^VM) -> (ok: bool) {
             value := pop_stack(frame)
             validate_field_selector(vm, kv_store, field) or_return
 
-            obj := kv_store.(^type.Obj)
+            obj := kv_store.(^type.Object)
             #partial switch obj.type {
             case .Module:
                 module := cast(^type.Module)obj
@@ -279,7 +288,7 @@ run :: proc(vm: ^VM) -> (ok: bool) {
         case .Index:
             index := pop_stack(frame)
             value := pop_stack(frame)
-            obj, ok := value.(^type.Obj)
+            obj, ok := value.(^type.Object)
             if !ok || (obj.type != .List && obj.type != .Dictionary) {
                 runtime_error(vm, "can't index a value of type '%s'.", type.get_type(value))
                 return false
@@ -329,6 +338,10 @@ run :: proc(vm: ^VM) -> (ok: bool) {
                 return false
             }
 
+        case .Not:
+            value := pop_stack(frame)
+            push_stack(frame, is_falsey(value))
+
         case .Jump:
             offset := read_2_bytes(frame)
             frame.ip += int(offset)
@@ -360,7 +373,7 @@ run :: proc(vm: ^VM) -> (ok: bool) {
 
         case .Pre_Call:
             callee := frame.window[frame.top - 1]
-            obj, is_obj := callee.(^type.Obj);
+            obj, is_obj := callee.(^type.Object);
             if is_obj && (obj.type == .Function || obj.type == .Native_Function) {
                 add_call_info(vm, false, frame.top)
             } else {
@@ -384,7 +397,7 @@ run :: proc(vm: ^VM) -> (ok: bool) {
             })
 
             new_frame := top_frame(vm)
-            callee := frame.window[call_info.base].(^type.Obj)
+            callee := frame.window[call_info.base].(^type.Object)
 
             arg_count := frame.top - call_info.base - 1
 

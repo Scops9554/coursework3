@@ -1,10 +1,9 @@
 package compiler
 
-import vm "../virtual machine"
-import "../lexer"
 import "../ast"
 import "../error"
 import "../type"
+import "../lexer"
 
 import "core:fmt"
 import "core:strconv"
@@ -21,7 +20,7 @@ Compile_Context :: struct {
     globals:         [dynamic]type.Value,
     source:          string,
     error_count:     int,
-    constants:       ^vm.Constant_Objects,
+    constants:       ^type.Constant_Objects,
     string_interner: ^type.String_Interner
 }
 
@@ -29,7 +28,7 @@ compile_context_init :: proc(
     ctx: ^Compile_Context,
     source_code: string,
     interner: ^type.String_Interner,
-    constants: ^vm.Constant_Objects,
+    constants: ^type.Constant_Objects,
     allocator := context.allocator,
 ) -> (
     err: mem.Allocator_Error

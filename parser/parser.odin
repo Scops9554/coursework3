@@ -1,8 +1,8 @@
 package parser
 
+import "../ast"
 import "../lexer"
 import "../error"
-import "../ast"
 
 import "core:fmt"
 import "core:mem"
@@ -51,17 +51,13 @@ declaration :: proc(p: ^Parser) -> ast.Node {
     #partial switch p.peek_token.type {
         case .Let:  return var_declaration(p)
         case .Proc: return proc_declaration(p)
+        case .Type: return type_declaration(p)
     }
 
     return statement(p)
 }
 
-proc_declaration :: proc(p: ^Parser) -> ^ast.Procedure_Decl {
-    fn_tok := eat_token(p)
-
-    name, okn := expect(p, .Identifier, "an identifier")
-    if !okn do advance_to_next(p, {.Left_Brack})
-
+param_list :: proc(p: ^Parser) -> [dynamic]lexer.Token {
     open, okp := expect(p, .Left_Brack, "'('")
     if !okp do advance_to_next(p, {.Left_Brack})
 
@@ -76,9 +72,19 @@ proc_declaration :: proc(p: ^Parser) -> ^ast.Procedure_Decl {
     }
 
     expect(p, .Right_Brack, "')'")
+    return parameters
+}
+
+proc_declaration :: proc(p: ^Parser) -> ^ast.Procedure_Decl {
+    fn_tok := eat_token(p)
+
+    name, okn := expect(p, .Identifier, "an identifier")
+    if !okn do advance_to_next(p, {.Left_Brack})
+
+    parameters := param_list(p)
     body := block_statement(p, {})
 
-    return ast.new_procedure_decl(fn_tok, name, parameters, body, -1)
+    return ast.new_procedure_decl(fn_tok, name, parameters, body)
 }
 
 var_declaration :: proc(p: ^Parser) -> ast.Node {
@@ -97,6 +103,17 @@ var_declaration :: proc(p: ^Parser) -> ast.Node {
     expect_semicolon(p)
 
     return ast.new_variable_decl(let.start, p.current_token.end, let, equal, names, values)
+}
+
+type_declaration :: proc(p: ^Parser) -> ^ast.Type_Declaration {
+    type := eat_token(p)
+    name, ok := expect(p, .Identifier, "an identifier")
+    params := param_list(p)
+    fields := make([dynamic]ast.Node, p.allocator)
+    for !check(p, {.End, .EOF}) {
+
+    }
+    return nil
 }
 
 statement :: proc(p: ^Parser) -> ast.Node {
