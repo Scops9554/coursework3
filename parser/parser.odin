@@ -58,11 +58,11 @@ declaration :: proc(p: ^Parser) -> ast.Node {
 }
 
 param_list :: proc(p: ^Parser) -> [dynamic]lexer.Token {
-    open, okp := expect(p, .Left_Brack, "'('")
-    if !okp do advance_to_next(p, {.Left_Brack})
+    open, okp := expect(p, .Open_Brack, "'('")
+    if !okp do advance_to_next(p, {.Open_Brack})
 
     parameters := make([dynamic]lexer.Token)
-    for !check(p, {.Right_Brack}) {
+    for !check(p, {.Close_Brack}) {
         param, ok := expect(p, .Identifier, "an identifier")
         if !ok do for {
             if match(p, {.Comma}) do break
@@ -71,7 +71,7 @@ param_list :: proc(p: ^Parser) -> [dynamic]lexer.Token {
         if !match(p, {.Comma}) do break
     }
 
-    expect(p, .Right_Brack, "')'")
+    expect(p, .Close_Brack, "')'")
     return parameters
 }
 
@@ -79,7 +79,7 @@ proc_declaration :: proc(p: ^Parser) -> ^ast.Procedure_Decl {
     fn_tok := eat_token(p)
 
     name, okn := expect(p, .Identifier, "an identifier")
-    if !okn do advance_to_next(p, {.Left_Brack})
+    if !okn do advance_to_next(p, {.Open_Brack})
 
     parameters := param_list(p)
     body := block_statement(p, {})
@@ -122,8 +122,8 @@ statement :: proc(p: ^Parser) -> ast.Node {
         .String,
         .True, .False,
         .Identifier,
-        .Left_Brace,
-        .Left_Brack:
+        .Open_Brace,
+        .Open_Brack:
         return simple_statement(p)
     }
 
@@ -172,6 +172,10 @@ while_statement :: proc(p: ^Parser) -> ast.Node {
     return ast.new_while_statement(while_tok, condition, do_block)
 }
 
+for_statement :: proc(p: ^Parser) -> ast.Node {
+    unimplemented()
+}
+
 if_statement :: proc(p: ^Parser) -> ast.Node {
     if_tok := p.current_token
 
@@ -205,7 +209,8 @@ if_statement :: proc(p: ^Parser) -> ast.Node {
 block_statement :: proc(p: ^Parser, delimiters: bit_set[lexer.Token_Type]) -> ^ast.Block_Stmt {
     open := p.current_token
 
-    statements := make([dynamic]ast.Node, 10)
+    // bug squashed: set initial length to 10 -> nil values at start of array caused compiler to crash
+    statements := make([dynamic]ast.Node)
     for !check(p, delimiters | {.End, .EOF}) {
         append(&statements, declaration(p))
     }
@@ -288,8 +293,8 @@ Precedence :: enum u8 {
     PostFix,
     Call,
     Selector,
-    Index,
-    Slice,
+    Get_Index,
+    Get_Slice,
     Primary,
 }
 
@@ -303,12 +308,12 @@ ParseRule :: struct {
 parse_rules := [lexer.Token_Type]ParseRule {
     .Invalid        = {nil,      nil,      .None},
     .EOF            = {nil,      nil,      .None},
-    .Left_Brack     = {grouping, call,     .Call},
-    .Right_Brack    = {nil,      nil,      .None},
-    .Left_Brace     = {dict_lit, nil,      .None},
-    .Right_Brace    = {nil,      nil,      .None},
-    .Left_Square    = {list_lit, index,    .Index},
-    .Right_Square   = {nil,      nil,      .None},
+    .Open_Brack     = {grouping, call,     .Call},
+    .Close_Brack    = {nil,      nil,      .None},
+    .Open_Brace     = {dict_lit, nil,      .None},
+    .Close_Brace    = {nil,      nil,      .None},
+    .Open_Square    = {list_lit, index,    .Get_Index},
+    .Close_Square   = {nil,      nil,      .None},
     .Comma          = {nil,      nil,      .None},
     .Dot            = {nil,      selector, .Selector},
     .Plus           = {nil,      binary,   .Term},
@@ -375,12 +380,12 @@ call :: proc(p: ^Parser, callee: ast.Node) -> ast.Node {
             return recover_expr(p)
         }
 
-        if p.peek_token.type == .Right_Brack do break
+        if p.peek_token.type == .Close_Brack do break
         append(&p.scratch, expression(p, .None))
         match(p, {.Comma}) or_break
     }
 
-    _, ok := expect(p, .Right_Brack, "')'")
+    _, ok := expect(p, .Close_Brack, "')'")
     if !ok do return recover_expr(p)
 
     args := make([]ast.Node, len(p.scratch))
@@ -394,35 +399,33 @@ call :: proc(p: ^Parser, callee: ast.Node) -> ast.Node {
 index :: proc(p: ^Parser, expr: ast.Node) -> ast.Node {
     open := p.current_token
 
-    if match(p, {.Right_Square}) {
-        error_at_current(p, "Expected an operand, got '%s'", lexer.lexeme(p.current_token))
-        return ast.new_bad_expr(open, p.current_token)
+    indicies := [2]ast.Node{}
+    colon := lexer.Token{}
+    is_slice_expr := false
+
+    #partial switch p.peek_token.type {
+    case .Close_Square:
+        error_at_current(p, "Expected an operand, got %s", p.peek_token.type)
+        indicies[0] = ast.new_bad_expr(open, p.current_token)
+    case .Colon:
+        // nothing
+    case:
+        indicies[0] = expression(p, .None)
     }
 
-    slice := ast.new_slice_expr(expr, nil, nil, open, eat_token(p), {})
-    #partial switch p.peek_token.type {
-    case .Colon:
-        if match(p, {.Right_Square}) {
-            slice.close = p.current_token
-            return slice
-        } else {
-            high := expression(p, .None)
-            close, ok := expect(p, .Right_Square, "']'")
-            if !ok do synchronise_expr(p)
+    if check(p, {.Colon}) {
+        colon = eat_token(p)
+        is_slice_expr = true
+        if !check(p, {.Close_Square, .EOF}) {
+            indicies[1] = expression(p, .None)
         }
     }
 
-    low := expression(p, .None)
-    #partial switch c := eat_token(p); c.type {
-    case .Right_Square:
-        return ast.new_index_expr(open, c, expr, low)
-    case .Colon:
-    }
-    close, ok := expect(p, .Right_Square, "']'")
-    if !ok {
-        return recover_expr(p)
-    }
-    return ast.new_index_expr(open, close, expr, low)
+    close, ok := expect(p, .Close_Square, "']'")
+    if !ok do synchronise_expr(p)
+
+    idx: ast.Node = ast.new_slice_expr(indicies, colon) if is_slice_expr else indicies[0]
+    return ast.new_index_expr(open, close, expr, idx)
 }
 
 selector :: proc(p: ^Parser, value: ast.Node) -> ast.Node {
@@ -438,7 +441,7 @@ selector :: proc(p: ^Parser, value: ast.Node) -> ast.Node {
 
 grouping :: proc(p: ^Parser) -> ast.Node {
     node := expression(p, .None + Precedence(1))
-    if !match(p, {.Right_Brack}) do synchronise_expr(p)
+    if !match(p, {.Close_Brack}) do synchronise_expr(p)
     return node
 }
 
@@ -449,12 +452,12 @@ ident :: proc(p: ^Parser) -> ast.Node {
 dict_lit :: proc(p: ^Parser) -> ast.Node {
     kvs := make([dynamic]ast.KV_Pair, context.allocator)
     open := p.current_token
-    for !match(p, {.Right_Brace, .EOF}) {
+    for !match(p, {.Close_Brace, .EOF}) {
         key := expression(p, .None)
         colon, ok := expect(p, .Colon, "':'")
         if !ok {
             start := p.peek_token
-            advance_to_next(p, {.Comma, .Right_Brace})
+            advance_to_next(p, {.Comma, .Close_Brace})
             append(&kvs, {key, ast.new_bad_expr(start, p.current_token), colon})
             continue
         }
@@ -462,18 +465,18 @@ dict_lit :: proc(p: ^Parser) -> ast.Node {
         append(&kvs, {key, value, colon})
         if !match(p, {.Comma}) do break
     }
-    close, ok := expect(p, .Right_Brace, "}")
+    close, ok := expect(p, .Close_Brace, "}")
     return ast.new_dictionary_literal(open, close, kvs)
 }
 
 list_lit :: proc(p: ^Parser) -> ast.Node {
     elements := make([dynamic]ast.Node, context.allocator)
     open := p.current_token
-    for !match(p, {.Right_Square, .EOF}) {
+    for !match(p, {.Close_Square, .EOF}) {
         append(&elements, expression(p, .None))
         if !match(p, {.Comma}) do break
     }
-    close, ok := expect(p, .Right_Square, "']'")
+    close, ok := expect(p, .Close_Square, "']'")
     return ast.new_list_literal(open, close, elements)
 }
 
@@ -502,8 +505,8 @@ recover_expr :: proc(p: ^Parser) -> ast.Node {
 
 synchronise_expr :: proc(p: ^Parser) {
     advance_to_next(p, {
-        .Left_Brack, .Right_Brack,
-        .Left_Brace, .Right_Brace,
+        .Open_Brack, .Close_Brack,
+        .Open_Brace, .Close_Brace,
         .Equal, .Semicolon,
         .Do, .Then, .End,
         .For,.While, .If, .Return,

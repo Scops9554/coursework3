@@ -68,10 +68,6 @@ free_object :: proc(unreached: ^type.Object) {
         m := cast(^type.List)unreached
         delete(m.elements)
         free(m)
-    case .Type:
-        unimplemented()
-    case .Type_Instance:
-        unimplemented()
     }
 }
 
@@ -133,10 +129,6 @@ collect_garbage :: proc(vm: ^VM) {
             for &elem in list.elements {
                 mark_value(vm, elem)
             }
-        case .Type:
-            unimplemented()
-        case .Type_Instance:
-            unimplemented()
         }
     }
 

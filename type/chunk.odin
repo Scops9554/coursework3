@@ -41,7 +41,10 @@ OpCode :: enum u8 {
     Loop,
     Pre_Call,
     Call,
-    Index,
+    Get_Index,
+    Set_Index,
+    Get_Slice,
+    Set_Slice,
     Return,
     Return_16,
 }

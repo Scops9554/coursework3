@@ -2,9 +2,10 @@ package error
 
 import "core:strings"
 import "core:fmt"
+import "base:runtime"
 
 report :: proc(source: string, #any_int line, start, end: int, message: string, args: ..any, type := "Error") {
-	defer free_all(context.temp_allocator)
+    runtime.DEFAULT_TEMP_ALLOCATOR_TEMP_GUARD()
 	lines := strings.split(source, "\n", context.temp_allocator)
 
     line_start: int

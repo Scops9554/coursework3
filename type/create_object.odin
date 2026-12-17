@@ -28,8 +28,6 @@ allocate_object_type :: proc($T: typeid, store: ^Obj_Store($S)) -> (obj: ^T, err
     tag: Object_Type =
         .Dictionary      when T == Dictionary      else
         .List            when T == List            else
-        .Type            when T == Type            else
-        .Type_Instance   when T == Type_Instance   else
         .Function        when T == Function        else
         .Native_Function when T == Native_Function else
         .Module          when T == Module          else
@@ -78,9 +76,9 @@ create_string :: proc(
 }
 
 @require_results
-create_list :: proc(cap: int, store: ^Obj_Store($S)) -> (list: ^List, err: mem.Allocator_Error) {
+create_list :: proc(#any_int len, cap: int, store: ^Obj_Store($S)) -> (list: ^List, err: mem.Allocator_Error) {
     list = allocate_object_type(List, store) or_return
-    list.elements = make([dynamic]Value, len=0, cap=cap, allocator=list.allocator^) or_return
+    list.elements = make([dynamic]Value, len, cap, list.allocator^) or_return
     return list, nil
 }
 
@@ -89,32 +87,6 @@ create_dict :: proc(cap: int, store: ^Obj_Store($S)) -> (dict: ^Dictionary, err:
     dict = allocate_object_type(Dictionary, store) or_return
     dict.values = make(map[Value]Value, capacity=cap, allocator=dict.allocator^)
     return dict, nil
-}
-
-@require_results
-create_type :: proc(
-    name: string, fields: []string, interner: ^String_Interner, store: ^Obj_Store($S)
-) -> (
-    type: ^Type, err: mem.Allocator_Error
-) {
-    type = allocate_object_type(Type, store) or_return
-    type.name = create_string(interner, name, store) or_return
-    type.fields = make([]^String, len(fields), store.allocator)
-    for i in 0 ..< len(fields) {
-        type.fields[i] = create_string(interner, fields[i], store) or_return
-    }
-    return type, nil
-}
-
-@require_results
-create_type_instance :: proc(base: ^Type, store: ^Obj_Store($S)) -> (instance: ^Type, err: mem.Allocator_Error) {
-    instance = allocate_object_type(Type_Instance, store) or_return
-    instance.fields = make(map[^String]Value, len(base.fields), store.allocator)
-    instance.base = base
-    for field in base.fields {
-        instance[field] = Nil{}
-    }
-    return instance, nil
 }
 
 @require_results

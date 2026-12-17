@@ -138,12 +138,12 @@ scan_token :: proc(lexer: ^Tokeniser) -> (token: Token) {
     c := advance(lexer)
 
     switch c {
-    case '(': return make_token(lexer, .Left_Brack)
-    case ')': return make_token(lexer, .Right_Brack)
-    case '{': return make_token(lexer, .Left_Brace)
-    case '}': return make_token(lexer, .Right_Brace)
-    case '[': return make_token(lexer, .Left_Square)
-    case ']': return make_token(lexer, .Right_Square)
+    case '(': return make_token(lexer, .Open_Brack)
+    case ')': return make_token(lexer, .Close_Brack)
+    case '{': return make_token(lexer, .Open_Brace)
+    case '}': return make_token(lexer, .Close_Brace)
+    case '[': return make_token(lexer, .Open_Square)
+    case ']': return make_token(lexer, .Close_Square)
     case ';': return make_token(lexer, .Semicolon)
     case ',': return make_token(lexer, .Comma)
     case '.': return make_token(lexer, .Dot)

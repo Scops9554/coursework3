@@ -1,5 +1,11 @@
-let list = [0, 1, 2, 3, 4, 5];
-print(list);
-let that = {1: 2, 3: 4};
-print(that);
-print(!12345);
+let i = 0;
+while i < 100 do
+    let j = 0;
+    while j < 100 do
+        let temp = i + j;
+        j = j + 1;
+    end
+    i = i + 1;
+end
+
+print("Hello, " + "world!");

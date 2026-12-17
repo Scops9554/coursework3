@@ -278,7 +278,7 @@ compile_stmt :: proc(c: ^Compile_Context, root: ast.Node) -> (ok: bool) {
 
         ok := emit_loop(c, loop_start, -1)
         if !ok {
-            error_from_token(c, node.while_tok, "While body too large.")
+            error_from_token(c, node.main_token, "While body too large.")
             return false
         }
 
@@ -336,18 +336,17 @@ compile_stmt :: proc(c: ^Compile_Context, root: ast.Node) -> (ok: bool) {
             compile_expr(c, value)
         }
 
-        #reverse for name in node.names {
-            #partial switch name.type {
+        #reverse for target in node.names {
+            #partial switch target.type {
             case .Identifier:
-                target := cast(^ast.Identifier)name
-                if _, ok := emit_identifier(c, target, .Set); !ok {
-                    error_from_token(
-                        c, target.name, "Assignment to undelcared indentifier '%s'.", lexer.lexeme(target.name)
-                    )
+                ident := cast(^ast.Identifier)target
+                if _, ok := emit_identifier(c, ident, .Set); !ok {
+                    lexeme := lexer.lexeme(ident.name)
+                    error_from_token(c, ident.name, "Assignment to undelcared indentifier '%s'.", lexeme)
                     return false
                 }
             case .Selector_Expr:
-                selector := cast(^ast.Selector_Expr)name
+                selector := cast(^ast.Selector_Expr)target
                 compile_expr(c, selector.kv_store)
                 // bug squashed: compiled field as an identifier -> undifinded identifier error
                 // should have been compiled as string literal
@@ -356,8 +355,16 @@ compile_stmt :: proc(c: ^Compile_Context, root: ast.Node) -> (ok: bool) {
                 emit_constant(c, field, selector.field.name.line)
                 emit_byte(c, .Set_Field, selector.field.name.line)
 
+            case .Index_Expr:
+                index := cast(^ast.Index_Expr)target
+                compile_expr(c, index.expr)
+                compile_expr(c, index.index)
+                op: type.OpCode = .Set_Slice if index.index.type == .Slice_Expr else
+                                  .Set_Index
+                emit_byte(c, op, index.index.main_token.line)
+
             case:
-                error_from_node(c, name, "Invalid assignment target.")
+                error_from_node(c, target, "Invalid assignment target.")
                 continue
             }
         }
@@ -476,8 +483,26 @@ compile_expr :: proc(c: ^Compile_Context, root: ast.Node) -> (ok: bool) {
     case .Index_Expr:
         node := cast(^ast.Index_Expr)root
         compile_expr(c, node.expr) or_return
+
         compile_expr(c, node.index) or_return
-        emit_byte(c, .Index, node.open.line)
+        if node.index.type == .Slice_Expr {
+            emit_byte(c, .Get_Slice, node.index.main_token.line)
+        } else {
+            emit_byte(c, .Get_Index, node.open.line)
+        }
+
+    case .Slice_Expr:
+        slice := cast(^ast.Slice_Expr)root
+        if low, ok := slice.low.(ast.Node); ok {
+            compile_expr(c, low) or_return
+        } else {
+            emit_constant(c, 0, -1)
+        }
+        if high, ok := slice.high.(ast.Node); ok {
+            compile_expr(c, high) or_return
+        } else {
+            emit_constant(c, -1, -1)
+        }
 
     case .Postfix_Expr:
         unimplemented()

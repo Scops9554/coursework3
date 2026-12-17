@@ -6,8 +6,6 @@ Object_Type :: enum u8 {
     String,
     List,
     Dictionary,
-    Type,
-    Type_Instance,
     Function,
     Native_Function,
     Module,
@@ -82,18 +80,6 @@ List :: struct {
 Dictionary :: struct {
     using header: Object,
     values:       map[Value]Value,
-}
-
-Type :: struct {
-    using _: Object,
-    name:    ^String,
-    fields:  []^String,
-}
-
-Type_Instance :: struct {
-    using _: Object,
-    base:    ^Type,
-    fields:  map[^String]Value,
 }
 
 Function :: struct {

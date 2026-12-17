@@ -9,6 +9,7 @@ import "core:os"
 import "core:fmt"
 import "core:path/filepath"
 import "core:mem"
+import "base:runtime"
 
 Script_Context :: struct {
     comp_ctx: compiler.Compile_Context,
@@ -35,13 +36,12 @@ script_context_deinit :: proc(ctx: ^Script_Context) {
 }
 
 read_source_file :: proc(relative_path: string, allocator := context.allocator) -> string {
+    runtime.DEFAULT_TEMP_ALLOCATOR_TEMP_GUARD()
     working_dir, w_err := os.get_working_directory(context.temp_allocator)
     assert(w_err == nil, "could not get current working directory")
 
     source_path, p_err := filepath.join([]string{working_dir, relative_path}, context.temp_allocator)
     assert(p_err == nil, "could not get source file path")
-
-    defer free_all(context.temp_allocator)
 
     bytes, err := os.read_entire_file(source_path, allocator)
     assert(err == nil, "could not read source code")

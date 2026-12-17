@@ -1,3 +1,4 @@
+
 package ast
 
 import "../lexer"
@@ -67,7 +68,7 @@ new_while_statement :: proc(while_tok: lexer.Token, condition, do_block: Node) -
     decl := new(While_Stmt)
     decl^ = While_Stmt{
         {.While_Stmt, while_tok, while_tok.start, do_block.end},
-        while_tok, condition, do_block,
+        condition, do_block,
     }
     return decl
 }
@@ -167,12 +168,11 @@ new_index_expr :: proc(open, close: lexer.Token, expr, index: Node) -> ^Index_Ex
     return index_expr
 }
 
-new_slice_expr :: proc(expr, low, high: Node, open, close, colon: lexer.Token) -> ^Slice_Expr {
+new_slice_expr :: proc(indicies: [2]Node, colon: lexer.Token) -> ^Slice_Expr {
+    start := indicies[0].start if indicies[0]!= nil else colon.start
+    end := indicies[1].end if indicies[1] != nil else colon.end
     slice_expr := new(Slice_Expr)
-    slice_expr^ = Slice_Expr {
-        {.Index_Expr, open, open.start, close.end},
-        expr, open, low, colon, high, close,
-    }
+    slice_expr^ = Slice_Expr{{.Slice_Expr, colon, start, end}, indicies[0], indicies[1]}
     return slice_expr
 }
 

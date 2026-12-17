@@ -4,6 +4,7 @@ import "core:fmt"
 import "core:strings"
 import "core:io"
 import "core:os"
+import "base:intrinsics"
 
 Value :: union {
     i64,
@@ -15,25 +16,36 @@ Value :: union {
 
 Nil :: struct {}
 
-is_int :: proc(value: Value) -> bool {
-    _, ok := value.(i64)
+check_union_type :: proc(value: $T, $A: typeid) -> bool where intrinsics.type_is_union(T) {
+    _, ok := value.(A)
     return ok
 }
 
+is_int :: proc(value: Value) -> bool {
+    return check_union_type(value, i64)
+}
+
 is_float :: proc(value: Value) -> bool {
-    _, ok := value.(f64)
-    return ok
+    return check_union_type(value, f64)
 }
 
 is_number :: proc(value: Value) -> bool {
     return is_int(value) || is_float(value)
 }
 
-to_float :: proc(value: Value) -> f64 {
-    if val, ok := value.(i64); ok {
-        return f64(val)
-    }
-    return value.(f64)
+is_nil :: proc(value: Value) -> bool {
+    return check_union_type(value, Nil)
+}
+
+is_bool :: proc(value: Value) -> bool {
+    return check_union_type(value, bool)
+}
+
+// assumes that value is either a floating pointer or integer number
+to_float :: proc(value: Value) -> f64 #no_type_assert {
+    val, ok := value.(f64)
+    if ok do return val
+    return f64(value.(i64))
 }
 
 values_equal :: proc(a, b: Value) -> (eq: bool) {
@@ -68,7 +80,9 @@ print_value :: proc(value: Value, end := "\n") {
 }
 
 value_to_string :: proc(value: Value, allocator := context.allocator) -> string {
-    sb := strings.builder_make()
+    // bug squashed: memory leak because did not pass allocator as argument
+    // so calls used context.allocator when supposed to use context.temp_allocator
+    sb := strings.builder_make(allocator)
     _write_value(&sb, value)
     return strings.to_string(sb)
 }
@@ -123,10 +137,6 @@ _write_value :: proc(sb: ^strings.Builder, value: Value, strings_marked := false
             }
             strings.write_byte(sb, ']')
 
-        case .Type:
-
-        case .Type_Instance:
-
         case .Function:
             func := cast(^Function)v
             __crocodile(sb, "fn", get_string(func.name))
@@ -161,11 +171,6 @@ get_type :: proc(value: Value, end := "\n") -> string {
             return "dict"
         case .List:
             return "list"
-        case .Type:
-            return "type"
-        case .Type_Instance:
-            type := cast(^Type_Instance)v
-            return get_string(type.base.name)
         }
     }
 

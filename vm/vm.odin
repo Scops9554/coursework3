@@ -1,11 +1,14 @@
 package vm
 
 import type "../type"
+import "../allocators"
 
 import "core:fmt"
 import "core:strings"
 import "core:mem"
+import "core:slice"
 import vmem "core:mem/virtual"
+import "base:runtime"
 
 Init_Num_Frames :: 64
 Bytes_Per_Frame :: 1024
@@ -115,7 +118,6 @@ init :: proc(vm: ^VM, allocator := context.allocator) -> mem.Allocator_Error {
     vm.gc_objects.alloc_proc = allocate_gc_object
     vm.gc_objects.grey_stack = make([dynamic]^type.Object, allocator)
     vm.gc_objects.vm = vm
-
     return nil
 }
 
@@ -134,8 +136,9 @@ run :: proc(vm: ^VM) -> (ok: bool) {
         current_instruction := type.OpCode(read_byte(frame))
 
         when ODIN_DEBUG {
-            for thing in frame.window[:frame.top] {
-                type.print_value(thing, end=" ")
+            runtime.DEFAULT_TEMP_ALLOCATOR_TEMP_GUARD()
+            for value in frame.window[:frame.top] {
+                fmt.printf("[%s]", type.value_to_string(value, context.temp_allocator))
             }
             fmt.println()
             fmt.println(current_instruction)
@@ -240,7 +243,9 @@ run :: proc(vm: ^VM) -> (ok: bool) {
                 }
                 a_string := type.get_string(type.to_string(a))
                 b_string := type.get_string(type.to_string(b))
-                chars := strings.concatenate([]string{a_string, b_string}, context.temp_allocator)
+                runtime.DEFAULT_TEMP_ALLOCATOR_TEMP_GUARD()
+                chars := strings.concatenate([]string{b_string, a_string}, context.temp_allocator)
+
                 str, err := type.create_string(&vm.strings, chars, &vm.gc_objects.store)
                 if err != nil {
                     panic("Unable to concatenate string: ran out of memory")
@@ -277,40 +282,85 @@ run :: proc(vm: ^VM) -> (ok: bool) {
 
             obj := kv_store.(^type.Object)
             #partial switch obj.type {
+            case .Dictionary:
+                dict := cast(^type.Dictionary)obj
+                dict.values[field] = value
             case .Module:
-                module := cast(^type.Module)obj
-                module.values[type.to_string(field)] = value
+                runtime_error(vm, "Cannot reasign fields of module '%s'.", (^type.Module)(obj).name)
+                return false
             case:
                 runtime_error(vm, "Invalid type for field selector expression '%s'.", type.get_type(obj))
                 return false
             }
 
-        case .Index:
+        case .Get_Index:
             index := pop_stack(frame)
             value := pop_stack(frame)
-            obj, ok := value.(^type.Object)
-            if !ok || (obj.type != .List && obj.type != .Dictionary) {
-                runtime_error(vm, "can't index a value of type '%s'.", type.get_type(value))
-                return false
-            }
 
+            obj := ensure_value_indexable(vm, value) or_return
             #partial switch obj.type {
             case .List:
-                i, is_int := index.(i64)
-                if !is_int {
-                    runtime_error(vm, "type of index must be 'int', got '%s'.", type.get_type(index))
-                    return false
-                }
                 list := cast(^type.List)obj
-                if i < 0 || int(i) >= len(list.elements) {
-                    runtime_error(vm, "Bounds check failed: index %d out of range 0..<%d.", i, len(list.elements) - 1)
-                    return false
-                }
+                i := validate_list_index(vm, index, len(list.elements)) or_return
                 push_stack(frame, list.elements[i])
             case .Dictionary:
                 dict := cast(^type.Dictionary)obj
                 push_stack(frame, dict.values[index])
             }
+
+        case .Set_Index:
+            index := pop_stack(frame)
+            target := pop_stack(frame)
+            value := pop_stack(frame)
+
+            obj := ensure_value_indexable(vm, target) or_return
+            #partial switch obj.type {
+            case .List:
+                list := cast(^type.List)obj
+                i := validate_list_index(vm, index, len(list.elements)) or_return
+                list.elements[i] = value
+            case .Dictionary:
+                dict := cast(^type.Dictionary)obj
+                dict.values[index] = value
+            }
+
+        case .Get_Slice:
+            high := pop_stack(frame)
+            low := pop_stack(frame)
+            value := pop_stack(frame)
+            list := cast(^type.List)ensure_value_sliceable(vm, value) or_return
+
+            from := validate_list_index(vm, low, len(list.elements)) or_return
+            to := validate_list_index(vm, high, len(list.elements)) or_return
+            // bug squashed: failed to check from <= to -> can pass invalid slice -> odin bounds check error
+            if from > to {
+                runtime_error(vm, "Invalid slice range %d..<%d.", from, to)
+                return false
+            }
+
+            cap := to - from
+            slice, err := type.create_list(cap, cap, &vm.gc_objects.store)
+            if err != nil do panic("Failed memory allocation")
+            copy(slice.elements[:], list.elements[from:to])
+            // bug squashed: forgot to push the slice to the stack
+            push_stack(frame, slice)
+
+        case .Set_Slice:
+            high := pop_stack(frame)
+            low := pop_stack(frame)
+            target := pop_stack(frame)
+            value := pop_stack(frame)
+
+            list := cast(^type.List)ensure_value_sliceable(vm, target) or_return
+
+            from := validate_list_index(vm, low, len(list.elements)) or_return
+            to := validate_list_index(vm, high, len(list.elements)) or_return
+            // bug squashed: failed to check from <= to -> can pass invalid slice -> odin bounds check error
+            if from > to {
+                runtime_error(vm, "Invalid slice range %d..<%d.", from, to)
+                return false
+            }
+            slice.fill(list.elements[from:to], value)
 
         case .Init_Dict:
             num_kv_pairs := int(read_byte(frame))
@@ -424,8 +474,6 @@ run :: proc(vm: ^VM) -> (ok: bool) {
 
             frame = top_frame(vm)
         }
-
-        free_all(context.temp_allocator)
     }
     return true
 }
@@ -542,7 +590,7 @@ initialise_dictionary :: proc(vm: ^VM, frame: ^Call_Frame, num_kv_pairs: int) ->
 
 @require_results
 initialise_list :: proc(vm: ^VM, frame: ^Call_Frame, num_elems: int) -> bool {
-    list, err := type.create_list(num_elems, &vm.gc_objects.store)
+    list, err := type.create_list(0, num_elems, &vm.gc_objects.store)
     if err != nil {
         runtime_error(vm, "unable to allocate list object: %s", err)
         return false
@@ -555,6 +603,36 @@ initialise_list :: proc(vm: ^VM, frame: ^Call_Frame, num_elems: int) -> bool {
     frame.top -= num_elems
     push_stack(frame, list)
     return true
+}
+
+ensure_value_indexable :: proc(vm: ^VM, value: type.Value) -> (obj: ^type.Object, ok: bool) {
+    obj, ok = value.(^type.Object)
+    if !ok || (obj.type != .List && obj.type != .Dictionary) {
+        runtime_error(vm, "can't index into a value of type '%s'.", type.get_type(value))
+        return nil, false
+    }
+    return obj, true
+}
+
+ensure_value_sliceable :: proc(vm: ^VM, value: type.Value) -> (obj: ^type.Object, ok: bool) {
+    obj, ok = value.(^type.Object)
+    if !ok || (obj.type != .List) {
+        runtime_error(vm, "can't slice a value of type '%s'.", type.get_type(value))
+        return nil, false
+    }
+    return obj, true
+}
+
+validate_list_index :: proc(vm: ^VM, val: type.Value, #any_int len: i64) -> (index: i64, ok: bool) {
+    index, ok = val.(i64)
+    if !ok {
+        runtime_error(vm, "type of index must be 'int', got '%s'.", type.get_type(index))
+        return -1, false
+    } else if index < 0 || index > len {
+        runtime_error(vm, "index %d out of range 0..<%d.", index, len)
+        return index, false
+    }
+    return index, true
 }
 
 runtime_error :: proc(vm: ^VM, message: string, args: ..any) {

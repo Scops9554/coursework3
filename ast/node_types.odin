@@ -14,6 +14,7 @@ Node_Type :: enum u8 {
     Return_Stmt,
     Block_Stmt,
     While_Stmt,
+    For_Stmt,
     If_Stmt,
     Put_Stmt,
     Assign_Stmt,
@@ -26,6 +27,7 @@ Node_Type :: enum u8 {
     Call_Expr,
     Selector_Expr,
     Index_Expr,
+    Slice_Expr,
     Postfix_Expr,
     Literal_Expr,
     Identifier,
@@ -87,9 +89,12 @@ Block_Stmt :: struct {
 
 While_Stmt :: struct {
     using header: Node_Header,
-    while_tok:    lexer.Token,
     condition:    Node,
     body:         Node,
+}
+
+For_Stmt :: struct {
+    using _: Node_Header,
 }
 
 If_Stmt :: struct {
@@ -164,13 +169,8 @@ Index_Expr :: struct {
 
 Slice_Expr :: struct {
     using header: Node_Header,
-    expr:  Node,
-    open:  lexer.Token,
-    low:   Node,
-    colon: lexer.Token,
-    high:  Node,
-    close: lexer.Token,
-
+    low:   Maybe(Node),
+    high:  Maybe(Node),
 }
 
 PostfixExpr :: struct {
