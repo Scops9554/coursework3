@@ -17,7 +17,7 @@ create_string_constant :: proc(c: ^Compile_Context, text: string) -> (^type.Stri
 Compile_Context :: struct {
     using compiler:  ^Compiler,
     global_info:     map[string]Global_Info,
-    globals:         [dynamic]type.Value,
+    globals:         [dynamic]type.Named_Value,
     source:          string,
     error_count:     int,
     constants:       ^type.Constant_Objects,
@@ -37,7 +37,7 @@ compile_context_init :: proc(
     ctx.string_interner = interner
     ctx.constants = constants
 
-    ctx.globals = make([dynamic]type.Value, allocator) or_return
+    ctx.globals = make([dynamic]type.Named_Value, allocator) or_return
     ctx.global_info = make(map[string]Global_Info, allocator)
 
     name := create_string_constant(ctx, "") or_return
@@ -92,9 +92,9 @@ Local :: struct {
     depth: int,
 }
 
-register_global :: proc(c: ^Compile_Context, name_str: string, name_obj: ^type.String) {
-    c.global_info[name_str] = Global_Info{name_obj, len(c.globals), false}
-    append(&c.globals, nil)
+register_global :: proc(c: ^Compile_Context, name: ^type.String) {
+    c.global_info[type.get_string(name)] = Global_Info{name, len(c.globals), false}
+    append(&c.globals, type.Named_Value{name, nil})
 }
 
 define_global :: proc(c: ^Compile_Context, ident: lexer.Token) {
@@ -106,7 +106,7 @@ define_global :: proc(c: ^Compile_Context, ident: lexer.Token) {
 
     obj, err := create_string_constant(c, name)
     if err != nil do panic("Failed to allocate string for identifier name.")
-    register_global(c, name, obj)
+    register_global(c, obj)
 }
 
 initialise_global :: proc(c: ^Compile_Context, name: string, #any_int line: int) -> bool {
@@ -260,13 +260,6 @@ compile_stmt :: proc(c: ^Compile_Context, root: ast.Node) -> (ok: bool) {
             compile_expr(c, value)
         }
         emit_return(c, node.main_token.line)
-
-    case .Use_Stmt:
-        node := cast(^ast.Use_Stmt)root
-        // TODO: implement this
-        path, err := create_string_constant(c, lexer.lexeme(node.path))
-        // handle the error
-
 
     case .While_Stmt:
         node := cast(^ast.While_Stmt)root
@@ -677,6 +670,6 @@ define_builtin_function :: proc(c: ^Compile_Context, name: string, function: typ
     if e != nil do panic("could not allocate native function")
 
     c.global_info[name] = Global_Info{name_obj, len(c.globals), true}
-    append(&c.globals, native)
+    append(&c.globals, type.Named_Value{name_obj, native})
     return true
 }

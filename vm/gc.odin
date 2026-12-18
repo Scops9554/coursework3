@@ -93,7 +93,7 @@ collect_garbage :: proc(vm: ^VM) {
 
     if vm.env != nil {
         for &global in vm.globals {
-            mark_value(vm, global)
+            mark_value(vm, global.value)
         }
     }
 

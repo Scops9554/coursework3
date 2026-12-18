@@ -106,7 +106,6 @@ check_lexeme :: proc(lexer: ^Tokeniser, lexeme: string) -> Token {
         case 'r': return resolve_lexeme(lexer, .True, lexeme[2:], "ue")
         case 'y': return resolve_lexeme(lexer, .Type, lexeme[2:], "pe")
         }
-    case 'u': return resolve_lexeme(lexer, .Use, lexeme[1:], "se")
     case 'w': return resolve_lexeme(lexer, .While,  lexeme[1:], "hile")
     }
 

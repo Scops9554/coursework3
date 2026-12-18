@@ -116,7 +116,7 @@ create_native_proc :: proc(
 }
 
 @require_results
-create_module :: proc(name: ^String, store: ^Obj_Store) -> (module: ^Module, err: mem.Allocator_Error) {
+create_module :: proc(name: ^String, cap: int, store: ^Obj_Store) -> (module: ^Module, err: mem.Allocator_Error) {
     module = allocate_object_type(Module, store) or_return
     module.name = name
     module.values = make(map[^String]Value, store.allocator)

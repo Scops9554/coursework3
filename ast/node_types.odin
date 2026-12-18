@@ -10,7 +10,6 @@ Node_Type :: enum u8 {
     Type_Decl,
 
     Bad_Stmt,
-    Use_Stmt,
     Return_Stmt,
     Block_Stmt,
     While_Stmt,
@@ -67,12 +66,6 @@ Type_Declaration :: struct {
 
 Bad_Node :: struct {
     using header: Node_Header,
-}
-
-Use_Stmt :: struct {
-    using header: Node_Header,
-    user_name:    Maybe(lexer.Token),
-    path:         lexer.Token,
 }
 
 Return_Stmt :: struct {

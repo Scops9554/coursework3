@@ -131,7 +131,6 @@ statement :: proc(p: ^Parser) -> ast.Node {
     case .If:     return if_statement(p)
     case .Do:     return block_statement(p, {})
     case .Return: return return_statement(p)
-    case .Use:    return use_statement(p)
     case .While:  return while_statement(p)
     }
 
@@ -143,19 +142,6 @@ return_statement :: proc(p: ^Parser) -> ast.Node {
     values := expression_list(p)
     expect_semicolon(p)
     return ast.new_return_stmt(main_tok, values)
-}
-
-use_statement :: proc(p: ^Parser) -> ast.Node {
-    use := p.current_token
-
-    name: Maybe(lexer.Token)
-    if match(p, {.Identifier}) {
-        name = p.current_token
-    }
-
-    path, ok := expect(p, .String, "package path")
-    if !ok do return recover_stmt(p, synchronise_stmt)
-    return ast.new_use_stmt(use, name, path)
 }
 
 while_statement :: proc(p: ^Parser) -> ast.Node {

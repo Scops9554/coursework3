@@ -46,15 +46,6 @@ new_return_stmt :: proc(main_tok: lexer.Token, values: [dynamic]Node) -> ^Return
     return stmt
 }
 
-new_use_stmt :: proc(use: lexer.Token, name: Maybe(lexer.Token), path: lexer.Token) -> ^Use_Stmt {
-    stmt := new(Use_Stmt)
-    stmt^ = Use_Stmt {
-        {.Use_Stmt, use, use.start, path.end},
-        name, path,
-    }
-    return stmt
-}
-
 new_block_stmt :: proc(open, close: lexer.Token, stmts: []Node) -> ^Block_Stmt {
     stmt := new(Block_Stmt)
     stmt^ = Block_Stmt{

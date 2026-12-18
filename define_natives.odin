@@ -48,7 +48,16 @@ _load :: proc(script_ctx: ^Script_Context) -> (function: ^type.Procedure, ok: bo
 
 get_args :: proc(vm: ^VM.VM) -> []type.Value {
     frame := VM.top_frame(vm)
-    return frame.window[1:frame.top]
+    args := frame.window[1:frame.top]
+    frame.top = 1
+    return args
+}
+
+push_results :: proc(vm: ^VM.VM, results: ..type.Value) -> int {
+    frame := VM.top_frame(vm)
+    copy(frame.window[frame.top:], results)
+    frame.top += len(results)
+    return len(results)
 }
 
 define_builtins :: proc(c: ^compiler.Compile_Context) {
@@ -63,78 +72,91 @@ define_builtins :: proc(c: ^compiler.Compile_Context) {
         proc(vm: rawptr) -> (int, Maybe(string)) {
             vm := cast(^VM.VM)vm
             args := get_args(vm)
-
-            _print(args, end="")
+            if len(args) > 0 {
+                _print(args, end="")
+            }
 
             buf := make([dynamic]u8)
             defer delete(buf)
             stream := os.to_stream(os.stdin)
 
-            read_loop: for {
+            for {
                 char, size, read_err := io.read_rune(stream)
                 if read_err != nil {
                     return 0, fmt.tprintf("unable to read from the stdin - %s", read_err)
+                } else if char == '\n' {
+                    break
                 }
-
-                if char == '\n' do break read_loop
-
                 bytes, _ := utf8.encode_rune(char)
                 append(&buf, ..bytes[:size])
             }
+
             input, e := type.create_string(&vm.strings, string(buf[:]), &vm.gc)
             if e != nil {
                 return 0, "Failed allocation"
             }
-            return 1, nil
+            return push_results(vm, input), nil
         }
     )
 
-    when false do define_builtin_function(c, "use",
-        proc(frame: ^Call_Frame) -> (ok: bool) {
-            relative_path, is_string := get_type_checked_arg(frame, ^Obj, .String)
-            if !is_string {
-                runtime_error(&vm, "Invalid file path.") // TODO: make this better plz
-                return false
+    compiler.define_builtin_function(c, "use",
+        proc(vm: rawptr) -> (int, Maybe(string)) {
+            vm := cast(^VM.VM)vm
+            args := get_args(vm)
+            if len(args) != 1 {
+                // consider using the vm runtime_error proc
+                return 0, fmt.tprintf("procedure 'use' only expects 1 argument, recieved %d.", len(args))
             }
 
-            str, _ := get_string(relative_path)
+            relative_path := args[0]
+            if !type.is_string(relative_path) {
+                return 0, "Invalid file path."
+            }
+
+            str, _ := type.get_string(relative_path.(^type.Object))
             source_file_path, err := get_source_file_path(str)
             if err != nil {
-                runtime_error(&vm, "could not get the source file path")
-                return false
+                return 0, "could not get the source file path"
             }
             defer delete(source_file_path)
 
             bytes, serr := os.read_entire_file(source_file_path, context.allocator)
             if serr != nil {
-                runtime_error(&vm, "could not read source code file")
-                return false
+                return 0, "could not read the source code file"
             }
 
             script_ctx := Script_Context{}
-            script_context_init(&script_ctx, string(bytes), context.allocator)
+            script_context_init(&script_ctx, string(bytes), &vm.strings, &vm.constants)
             defer script_context_deinit(&script_ctx)
 
-            code := _load(&script_ctx) or_return
-            push_stack(frame, code)
-            add_call_info(true, frame.top)
-            push_call_frame(code)
+            code, ok := _load(&script_ctx)
+            if !ok do return 0, nil
 
-            VM.add_environment(script_ctx.comp_ctx.globals)
-            defer remove_environment()
+            frame := VM.top_frame(vm)
+            VM.push_stack(frame, code)
+            VM.add_call_info(vm, true, frame.top)
+            VM.push_call_frame(vm, code)
 
-            run() or_return
+            VM.add_environment(vm, script_ctx.comp_ctx.globals)
+            defer VM.remove_environment(vm)
 
-            module, e := create_module(vm.env, cast(^String)relative_path, .Constant)
-            if e != nil {
-                runtime_error(&vm, "could not allocate memory for module object: %s.", e)
-                return false
+            ok = VM.run(vm)
+            if !ok do return 0, nil
+
+            name, str_err := type.create_string(&vm.strings, "this is a test", &vm.constants.store)
+            if str_err != nil {
+                return 0, "Failed to allocate string object for module name"
             }
 
-            pop_stack(frame)
-            push_stack(frame, module)
+            module, e := type.create_module(name, len(vm.env.globals), &vm.constants.store)
+            if e != nil {
+                return 0, fmt.tprintf("could not allocate memory for module object: %s.", e)
+            }
+            for n in vm.env.globals {
+                module.values[n.name] = n.value
+            }
 
-            return true
+            return push_results(vm, module), nil
         }
     )
 }

@@ -1,2 +1,8 @@
+let test = use("test");
+print("number:", test.number);
+
 print("Hello, " + "world!");
 print(input());
+
+test.number = 15;
+print(test.number);

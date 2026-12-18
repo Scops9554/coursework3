@@ -6,6 +6,11 @@ import "core:io"
 import "core:os"
 import "base:intrinsics"
 
+Named_Value :: struct {
+    name:  ^String,
+    value: Value,
+}
+
 Value :: union {
     i64,
     f64,

@@ -60,30 +60,22 @@ pop_call_frame_and_info :: proc(vm: ^VM) {
     pop(&vm.call_info)
 }
 
-top_frame :: proc(vm: ^VM, loc := #caller_location) -> (frame: ^Call_Frame) {
-	fmt.println("stack_top", loc)
+top_frame :: proc(vm: ^VM) -> (frame: ^Call_Frame) {
     return &vm.frames[len(vm.frames) - 1]
 }
 
 stack_top :: proc(vm: VM) -> int {
-	fmt.println("stack_top")
     if len(vm.frames) == 0 do return 0
     f := vm.frames[len(vm.frames) - 1]
-    fmt.println("byebye")
     return f.base + f.top
 }
 
-Global :: struct {
-    name:  ^type.String,
-    value: type.Value,
-}
-
 Environment :: struct {
-    globals:   [dynamic]type.Value,
+    globals:   [dynamic]type.Named_Value,
     enclosing: ^Environment,
 }
 
-add_environment :: proc(vm: ^VM, globals: [dynamic]type.Value) {
+add_environment :: proc(vm: ^VM, globals: [dynamic]type.Named_Value) {
     env := new(Environment)
     // bug squashed: set enclosing to nil -> segfault
     env^ = Environment{globals, vm.env}
@@ -188,11 +180,11 @@ run :: proc(vm: ^VM) -> (ok: bool) {
 
         case .Get_Global:
             slot := read_byte(frame)
-            push_stack(frame, vm.globals[slot])
+            push_stack(frame, vm.globals[slot].value)
 
         case .Get_Global_16:
             slot := read_2_bytes(frame)
-            push_stack(frame, vm.globals[slot])
+            push_stack(frame, vm.globals[slot].value)
 
         case .Set_Local:
             slot := read_byte(frame)
@@ -204,11 +196,11 @@ run :: proc(vm: ^VM) -> (ok: bool) {
 
         case .Set_Global:
             slot := read_byte(frame)
-            vm.globals[slot] = pop_stack(frame)
+            vm.globals[slot].value = pop_stack(frame)
 
         case .Set_Global_16:
 	        slot := read_2_bytes(frame)
-	        vm.globals[slot] = pop_stack(frame)
+	        vm.globals[slot].value = pop_stack(frame)
 
         case .Equal:
             b1 := pop_stack(frame)
@@ -289,7 +281,8 @@ run :: proc(vm: ^VM) -> (ok: bool) {
                 dict := cast(^type.Table)obj
                 dict.values[field] = value
             case .Module:
-                runtime_error(vm, "Cannot reasign fields of module '%s'.", (^type.Module)(obj).name)
+                name := type.get_string((^type.Module)(obj).name)
+                runtime_error(vm, "Cannot reasign fields of module '%s'.", name)
                 return false
             case:
                 runtime_error(vm, "Invalid type for field selector expression '%s'.", type.get_type(obj))
@@ -435,7 +428,6 @@ run :: proc(vm: ^VM) -> (ok: bool) {
             }
 
         case .Call:
-            fmt.println("call")
             if len(vm.frames) == Init_Num_Frames {
                 runtime_error(vm, "Stack overflow.")
                 return false
@@ -475,8 +467,6 @@ run :: proc(vm: ^VM) -> (ok: bool) {
                 pop_call_frame_and_info(vm)
                 frame.top = frame.top - arg_count + nresults
             }
-
-            fmt.println("call")
             frame = top_frame(vm)
         }
     }
