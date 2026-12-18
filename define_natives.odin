@@ -46,16 +46,24 @@ _load :: proc(script_ctx: ^Script_Context) -> (function: ^type.Procedure, ok: bo
     return script_ctx.comp_ctx.func, true
 }
 
+get_args :: proc(vm: ^VM.VM) -> []type.Value {
+    frame := VM.top_frame(vm)
+    return frame.window[1:frame.top]
+}
+
 define_builtins :: proc(c: ^compiler.Compile_Context) {
     compiler.define_builtin_function(c, "print",
-        proc(args: []type.Value) -> ([]type.Value, Maybe(string)) {
-            _print(args)
-            return nil, nil
+        proc(vm: rawptr) -> (int, Maybe(string)) {
+            _print(get_args(cast(^VM.VM)vm))
+            return 0, nil
         }
     )
 
-    when false do compiler.define_builtin_function(c, "input",
-        proc(args: []type.Value) -> (results: []type.Value, err: Maybe(string)) {
+    compiler.define_builtin_function(c, "input",
+        proc(vm: rawptr) -> (int, Maybe(string)) {
+            vm := cast(^VM.VM)vm
+            args := get_args(vm)
+
             _print(args, end="")
 
             buf := make([dynamic]u8)
@@ -65,7 +73,7 @@ define_builtins :: proc(c: ^compiler.Compile_Context) {
             read_loop: for {
                 char, size, read_err := io.read_rune(stream)
                 if read_err != nil {
-                    return nil,  fmt.tprintf("unable to read from the stdin - %s", err)
+                    return 0, fmt.tprintf("unable to read from the stdin - %s", read_err)
                 }
 
                 if char == '\n' do break read_loop
@@ -73,8 +81,11 @@ define_builtins :: proc(c: ^compiler.Compile_Context) {
                 bytes, _ := utf8.encode_rune(char)
                 append(&buf, ..bytes[:size])
             }
-            input, e := type.create_string()
-            return {string(buf[:])}, nil
+            input, e := type.create_string(&vm.strings, string(buf[:]), &vm.gc)
+            if e != nil {
+                return 0, "Failed allocation"
+            }
+            return 1, nil
         }
     )
 
@@ -126,56 +137,4 @@ define_builtins :: proc(c: ^compiler.Compile_Context) {
             return true
         }
     )
-}
-
-call_with :: proc($P: $T, vm: rawptr, args: []type.Value, $I: int, acc: $A) -> (nresults: int, ok: bool) {
-	N :: intrinsics.type_proc_parameter_count(T)
-	R :: intrinsics.type_proc_return_count(T)
-	when I == N {
-		when N == 1 {
-			when R == 0 {
-                P(acc)
-                return 0, true
-            } else {
-                return push_all(vm, P(acc)), true
-            }
-		} else {
-			when R == 0 {
-                P(**acc);
-                return 0, true
-            } else {
-                return push_all(vm, P(**acc)), true
-            }
-		}
-	} else {
-		a := from_value(args[I], intrinsics.type_proc_parameter_type(T, I)) or_return
-		when I == 0 {
-			return call_with(P, vm, args, 1, a)
-		} else when I == 1 {
-			next := compress_values(acc, a)
-			return call_with(P, vm, args, 2, next)
-		} else {
-			next := compress_values(**acc, a)
-			return call_with(P, vm, args, I+1, next)
-		}
-	}
-}
-
-wrap :: proc($P: $T) -> type.Native_Proc_Type where intrinsics.type_is_proc(T) {
-	return proc(vm: rawptr, args: []Value) -> (nresults: int, ok: bool) {
-		N :: intrinsics.type_proc_parameter_count(T)
-		R :: intrinsics.type_proc_return_count(T)
-		if len(args) != N {
-            return 0, false
-        }
-		when N == 0 {
-			when R == 0 {
-                P(); return 0, true
-            } else {
-                return push_all(vm, P()), true
-            }
-		} else {
-			return call_with(P, vm, args, 0, struct{}{})
-		}
-	}
 }

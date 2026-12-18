@@ -14,28 +14,26 @@ GC_Objects :: struct {
     heap_size:   u32,
     next_sweep:  u32,
     grey_stack:  [dynamic]^type.Object,
+    vm:          ^VM,
 }
 
 @require_results
 allocate_gc_object :: proc(
     size: int,
     tag: type.Object_Type,
-    vm: rawptr,
+    gc: ^type.Obj_Store,
 ) -> (
     obj: ^type.Object, err: mem.Allocator_Error
 ) {
-    vm := cast(^VM)vm
-    if ODIN_DEBUG || vm.gc.heap_size >= vm.gc.next_sweep {
-        collect_garbage(vm)
+    gc := cast(^GC_Objects)gc
+    if ODIN_DEBUG || gc.heap_size >= gc.next_sweep {
+        collect_garbage(gc.vm)
     }
-
-    obj = cast(^type.Object)mem.alloc(size, allocator=vm.gc.allocator) or_return
-    obj^ = type.Object{tag, vm.gc.mark, vm.gc.next}
-
-    vm.gc.next = obj
-    vm.gc.count += 1
-    vm.gc.heap_size += u32(size)
-
+    obj = cast(^type.Object)mem.alloc(size, allocator=gc.allocator) or_return
+    obj^ = type.Object{tag, gc.mark, gc.next}
+    gc.next = obj
+    gc.count += 1
+    gc.heap_size += u32(size)
     return obj, nil
 }
 
@@ -111,7 +109,7 @@ collect_garbage :: proc(vm: ^VM) {
                 mark_value(vm, value)
             }
         case .Native_Proc:
-            function := cast(^type.Native_Proc_Dep)obj
+            function := cast(^type.Native_Proc)obj
             mark_object(vm, function.name)
         case .Module:
             module := cast(^type.Module)obj

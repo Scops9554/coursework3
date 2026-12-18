@@ -60,13 +60,16 @@ pop_call_frame_and_info :: proc(vm: ^VM) {
     pop(&vm.call_info)
 }
 
-top_frame :: proc(vm: ^VM) -> (frame: ^Call_Frame) {
+top_frame :: proc(vm: ^VM, loc := #caller_location) -> (frame: ^Call_Frame) {
+	fmt.println("stack_top", loc)
     return &vm.frames[len(vm.frames) - 1]
 }
 
 stack_top :: proc(vm: VM) -> int {
+	fmt.println("stack_top")
     if len(vm.frames) == 0 do return 0
     f := vm.frames[len(vm.frames) - 1]
+    fmt.println("byebye")
     return f.base + f.top
 }
 
@@ -105,10 +108,10 @@ VM :: struct {
 
 @require_results
 init :: proc(vm: ^VM, allocator := context.allocator) -> mem.Allocator_Error {
-    vm.stack         = make([dynamic]type.Value, Init_Stack_Size, allocator)
-    vm.call_info     = make([dynamic]Call_Info, 0, Init_Num_Frames, allocator)
-    vm.frames        = make([dynamic]Call_Frame, 0, Init_Num_Frames, allocator)
-    vm.strings       = make(map[^type.String]type.Nil, 32, allocator)
+    vm.stack         = make([dynamic]type.Value, Init_Stack_Size, allocator) or_return
+    vm.call_info     = make([dynamic]Call_Info, 0, Init_Num_Frames, allocator) or_return
+    vm.frames        = make([dynamic]Call_Frame, 0, Init_Num_Frames, allocator) or_return
+    vm.strings       = make(map[^type.String]type.Nil, 32, allocator) or_return
 
     vmem.arena_init_growing(&vm.constants.arena) or_return
     vm.constants.allocator = vmem.arena_allocator(&vm.constants.arena)
@@ -117,6 +120,7 @@ init :: proc(vm: ^VM, allocator := context.allocator) -> mem.Allocator_Error {
     vm.gc.allocator = allocator
     vm.gc.alloc_proc = allocate_gc_object
     vm.gc.grey_stack = make([dynamic]^type.Object, allocator)
+    vm.gc.vm = vm
     return nil
 }
 
@@ -431,6 +435,7 @@ run :: proc(vm: ^VM) -> (ok: bool) {
             }
 
         case .Call:
+            fmt.println("call")
             if len(vm.frames) == Init_Num_Frames {
                 runtime_error(vm, "Stack overflow.")
                 return false
@@ -460,17 +465,18 @@ run :: proc(vm: ^VM) -> (ok: bool) {
                 new_frame.function = function
 
             case .Native_Proc:
-                native := cast(^type.Native_Proc_Dep)callee
-                results, err := native.function(vm, frame.window[frame.top-arg_count:frame.top])
+                native := cast(^type.Native_Proc)callee
+                nresults, err := native.function(vm)
                 if message, ok := err.(string); ok {
                     runtime_error(vm, message)
                     return false
                 }
-                copy(new_frame.window, results)
+                copy(new_frame.window, new_frame.window[1:])
                 pop_call_frame_and_info(vm)
-                frame.top = frame.top - arg_count + len(results)
+                frame.top = frame.top - arg_count + nresults
             }
 
+            fmt.println("call")
             frame = top_frame(vm)
         }
     }
@@ -534,7 +540,7 @@ _return :: proc(vm: ^VM, current: ^Call_Frame, read: proc(^Call_Frame) -> $T) ->
     return false
 }
 
-binary_operation :: proc(a, b: $T, op: type.OpCode) -> type.Value 
+binary_operation :: proc(a, b: $T, op: type.OpCode) -> type.Value
     where T == f64 || T == i64 {
     #partial switch op {
         case .Add:           return a + b

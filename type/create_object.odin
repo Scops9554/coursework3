@@ -9,7 +9,7 @@ Constant_Objects :: struct {
 }
 
 allocate_constant :: proc(
-    size: int, tag: Object_Type, consts: rawptr
+    size: int, tag: Object_Type, consts: ^Obj_Store
 ) -> (
     obj: ^Object, err: mem.Allocator_Error
 ) {
@@ -20,7 +20,7 @@ allocate_constant :: proc(
 
 Obj_Store :: struct {
     allocator:  mem.Allocator,
-    alloc_proc: #type proc(size: int, tag: Object_Type, objects: rawptr) -> (obj: ^Object, err: mem.Allocator_Error)
+    alloc_proc: #type proc(size: int, tag: Object_Type, objects: ^Obj_Store) -> (obj: ^Object, err: mem.Allocator_Error)
 }
 
 allocate_object_type :: proc($T: typeid, store: ^Obj_Store) -> (obj: ^T, err: mem.Allocator_Error)
@@ -30,7 +30,7 @@ allocate_object_type :: proc($T: typeid, store: ^Obj_Store) -> (obj: ^T, err: me
         .Table       when T == Table       else
         .List        when T == List        else
         .Proc        when T == Procedure   else
-        .Native_Proc when T == Native_Proc_Dep else
+        .Native_Proc when T == Native_Proc else
         .Module      when T == Module      else
         #panic("Invalid type $T is not an object")
     obj = cast(^T)store.alloc_proc(size_of(T), tag, store) or_return
@@ -107,9 +107,9 @@ create_function :: proc(
 create_native_proc :: proc(
     function: Native_Proc_Type, name: ^String, store: ^Obj_Store,
 ) -> (
-    fn: ^Native_Proc_Dep, err: mem.Allocator_Error
+    fn: ^Native_Proc, err: mem.Allocator_Error
 ) {
-    fn = allocate_object_type(Native_Proc_Dep, store) or_return
+    fn = allocate_object_type(Native_Proc, store) or_return
     fn.function = function
     fn.name = name
     return fn, nil

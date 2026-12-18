@@ -89,9 +89,9 @@ Procedure :: struct {
 }
 
 // vm is an opque pointer to the runtime virtual machine
-Native_Proc_Type :: #type proc(vm: rawptr) -> Maybe(string)
+Native_Proc_Type :: #type proc(vm: rawptr) -> (int, Maybe(string))
 
-Native_Proc_Dep :: struct {
+Native_Proc :: struct {
     using obj: Object,
     name:      ^String,
     function:  Native_Proc_Type,

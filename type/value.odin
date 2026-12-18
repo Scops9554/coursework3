@@ -142,7 +142,7 @@ _write_value :: proc(sb: ^strings.Builder, value: Value, quotation_marks := fals
             __crocodile(sb, "fn", get_string(func.name))
 
         case .Native_Proc:
-            func := cast(^Native_Proc_Dep)v
+            func := cast(^Native_Proc)v
             __crocodile(sb, "fn", get_string(func.name))
 
         case .Module:
