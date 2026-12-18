@@ -5,9 +5,9 @@ import "core:mem"
 Object_Type :: enum u8 {
     String,
     List,
-    Dictionary,
-    Function,
-    Native_Function,
+    Table,
+    Proc,
+    Native_Proc,
     Module,
 }
 
@@ -15,7 +15,6 @@ Object :: struct {
     type: Object_Type,
     mark: bool,
     next: ^Object,
-    allocator: ^mem.Allocator,
 }
 
 is_object :: proc(value: Value) -> bool {
@@ -77,24 +76,25 @@ List :: struct {
     elements:     [dynamic]Value,
 }
 
-Dictionary :: struct {
+Table :: struct {
     using header: Object,
     values:       map[Value]Value,
 }
 
-Function :: struct {
+Procedure :: struct {
     using header: Object,
     chunk:        Chunk,
     arity:        int,
     name:         ^String,
 }
 
-Native_Function_Proc :: #type proc(args: []Value) -> ([]Value, Maybe(string))
+// vm is an opque pointer to the runtime virtual machine
+Native_Proc_Type :: #type proc(vm: rawptr) -> Maybe(string)
 
-Native_Function :: struct {
+Native_Proc_Dep :: struct {
     using obj: Object,
     name:      ^String,
-    function:  Native_Function_Proc,
+    function:  Native_Proc_Type,
 }
 
 Module :: struct {

@@ -10,6 +10,7 @@ import "core:io"
 import "core:unicode/utf8"
 import "core:fmt"
 import "core:strings"
+import "base:intrinsics"
 
 // file_name excludes extensions
 get_source_file_path :: proc(file_name: string) -> (path: string, err: os.Error) {
@@ -30,7 +31,7 @@ _print :: proc(args: []type.Value, end := "\n") {
     }
 }
 
-_load :: proc(script_ctx: ^Script_Context) -> (function: ^type.Function, ok: bool) {
+_load :: proc(script_ctx: ^Script_Context) -> (function: ^type.Procedure, ok: bool) {
     context.allocator = script_ctx.parser.allocator
     nodes := parser.parse(&script_ctx.parser)
     context.allocator = script_ctx.parser.ctx_alloc
@@ -125,4 +126,56 @@ define_builtins :: proc(c: ^compiler.Compile_Context) {
             return true
         }
     )
+}
+
+call_with :: proc($P: $T, vm: rawptr, args: []type.Value, $I: int, acc: $A) -> (nresults: int, ok: bool) {
+	N :: intrinsics.type_proc_parameter_count(T)
+	R :: intrinsics.type_proc_return_count(T)
+	when I == N {
+		when N == 1 {
+			when R == 0 {
+                P(acc)
+                return 0, true
+            } else {
+                return push_all(vm, P(acc)), true
+            }
+		} else {
+			when R == 0 {
+                P(**acc);
+                return 0, true
+            } else {
+                return push_all(vm, P(**acc)), true
+            }
+		}
+	} else {
+		a := from_value(args[I], intrinsics.type_proc_parameter_type(T, I)) or_return
+		when I == 0 {
+			return call_with(P, vm, args, 1, a)
+		} else when I == 1 {
+			next := compress_values(acc, a)
+			return call_with(P, vm, args, 2, next)
+		} else {
+			next := compress_values(**acc, a)
+			return call_with(P, vm, args, I+1, next)
+		}
+	}
+}
+
+wrap :: proc($P: $T) -> type.Native_Proc_Type where intrinsics.type_is_proc(T) {
+	return proc(vm: rawptr, args: []Value) -> (nresults: int, ok: bool) {
+		N :: intrinsics.type_proc_parameter_count(T)
+		R :: intrinsics.type_proc_return_count(T)
+		if len(args) != N {
+            return 0, false
+        }
+		when N == 0 {
+			when R == 0 {
+                P(); return 0, true
+            } else {
+                return push_all(vm, P()), true
+            }
+		} else {
+			return call_with(P, vm, args, 0, struct{}{})
+		}
+	}
 }

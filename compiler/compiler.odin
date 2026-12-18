@@ -54,7 +54,7 @@ compile_context_deinit :: proc(ctx: ^Compile_Context) {
 }
 
 Compiler :: struct {
-    func:        ^type.Function,
+    func:        ^type.Procedure,
     enclosing:   ^Compiler,
     locals:      [dynamic]Local,
     scope_depth: int,
@@ -62,7 +62,7 @@ Compiler :: struct {
 
 make_compiler :: proc(
     enclosing: ^Compiler,
-    func: ^type.Function,
+    func: ^type.Procedure,
     depth: int,
     allocator := context.allocator,
 ) -> (compiler: ^Compiler) {
@@ -667,13 +667,13 @@ error_from_token :: proc(c: ^Compile_Context, tok: lexer.Token, message: string,
     error.report(c.source, tok.line, tok.start, tok.end, message, ..args)
 }
 
-define_builtin_function :: proc(c: ^Compile_Context, name: string, function: type.Native_Function_Proc) -> (ok: bool) {
+define_builtin_function :: proc(c: ^Compile_Context, name: string, function: type.Native_Proc_Type) -> (ok: bool) {
     if name in c.global_info do panic("two builtins with the same name")
 
     name_obj, err := type.create_string(c.string_interner, name, &c.constants.store)
     if err != nil do panic("could not allocate string for native function name")
 
-    native, e := type.create_native_function(function, name_obj, &c.constants.store)
+    native, e := type.create_native_proc(function, name_obj, &c.constants.store)
     if e != nil do panic("could not allocate native function")
 
     c.global_info[name] = Global_Info{name_obj, len(c.globals), true}

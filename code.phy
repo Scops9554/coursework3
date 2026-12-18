@@ -1,11 +1,1 @@
-let i = 0;
-while i < 100 do
-    let j = 0;
-    while j < 100 do
-        let temp = i + j;
-        j = j + 1;
-    end
-    i = i + 1;
-end
-
 print("Hello, " + "world!");

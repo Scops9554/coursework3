@@ -88,7 +88,7 @@ value_to_string :: proc(value: Value, allocator := context.allocator) -> string 
 }
 
 @(private="file")
-_write_value :: proc(sb: ^strings.Builder, value: Value, strings_marked := false) {
+_write_value :: proc(sb: ^strings.Builder, value: Value, quotation_marks := false) {
     __crocodile :: proc(sb: ^strings.Builder, type, name: string) {
         strings.write_byte(sb, '<')
         strings.write_string(sb, type)
@@ -106,20 +106,20 @@ _write_value :: proc(sb: ^strings.Builder, value: Value, strings_marked := false
     case ^Object:
         switch v.type {
         case .String:
-            if strings_marked do strings.write_byte(sb, '\'')
+            if quotation_marks do strings.write_byte(sb, '\'')
             strings.write_string(sb, get_string(cast(^String)v))
-            if strings_marked do strings.write_byte(sb, '\'')
+            if quotation_marks do strings.write_byte(sb, '\'')
 
-        case .Dictionary:
-            dict := cast(^Dictionary)v
+        case .Table:
+            dict := cast(^Table)v
             i := 0
 
             strings.write_byte(sb, '{')
             for key, value in dict.values {
                 i += 1
-                _write_value(sb, key, strings_marked = true)
+                _write_value(sb, key, quotation_marks=true)
                 strings.write_string(sb, ": ")
-                _write_value(sb, value, strings_marked = true)
+                _write_value(sb, value, quotation_marks=true)
                 if i < len(dict.values) {
                     strings.write_string(sb, ", ")
                 }
@@ -130,19 +130,19 @@ _write_value :: proc(sb: ^strings.Builder, value: Value, strings_marked := false
             list := cast(^List)v
             strings.write_byte(sb, '[')
             for elem, i in list.elements {
-                _write_value(sb, elem, strings_marked = true)
+                _write_value(sb, elem, quotation_marks = true)
                 if i < len(list.elements) - 1 {
                     strings.write_string(sb, ", ")
                 }
             }
             strings.write_byte(sb, ']')
 
-        case .Function:
-            func := cast(^Function)v
+        case .Proc:
+            func := cast(^Procedure)v
             __crocodile(sb, "fn", get_string(func.name))
 
-        case .Native_Function:
-            func := cast(^Native_Function)v
+        case .Native_Proc:
+            func := cast(^Native_Proc_Dep)v
             __crocodile(sb, "fn", get_string(func.name))
 
         case .Module:
@@ -163,16 +163,15 @@ get_type :: proc(value: Value, end := "\n") -> string {
         switch v.type {
         case .String:
             return "string"
-        case .Function, .Native_Function:
-            return "<fn>"
+        case .Proc, .Native_Proc:
+            return "<proc>"
         case .Module:
             return "<module>"
-        case .Dictionary:
+        case .Table:
             return "dict"
         case .List:
             return "list"
         }
     }
-
-    return "undefined"
+    unreachable()
 }

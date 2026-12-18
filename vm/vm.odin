@@ -15,7 +15,7 @@ Bytes_Per_Frame :: 1024
 Init_Stack_Size :: Init_Num_Frames * Bytes_Per_Frame
 
 Call_Frame :: struct {
-    function: ^type.Function,
+    function: ^type.Procedure,
     window:   []type.Value,
     ip:       int,
     top:      int,
@@ -36,7 +36,7 @@ add_call_info :: proc(vm: ^VM, exit_on_return: bool, base: int) {
 }
 
 // requires that the call_info for the stack frame has been added to the linked list
-push_call_frame :: proc(vm: ^VM, function: ^type.Function) {
+push_call_frame :: proc(vm: ^VM, function: ^type.Procedure) {
     if len(vm.frames) > 0 {
         current_frame := top_frame(vm)
         call_info := top_call_info(vm)
@@ -94,13 +94,13 @@ remove_environment :: proc(vm: ^VM) {
 }
 
 VM :: struct {
-    frames:     [dynamic]Call_Frame,
-    call_info:  [dynamic]Call_Info,
-    stack:      [dynamic]type.Value,
-    strings:    type.String_Interner,
-    using env:  ^Environment,
-    constants:  type.Constant_Objects,
-    gc_objects: GC_Objects,
+    frames:    [dynamic]Call_Frame,
+    call_info: [dynamic]Call_Info,
+    stack:     [dynamic]type.Value,
+    strings:   type.String_Interner,
+    using env: ^Environment,
+    constants: type.Constant_Objects,
+    gc:        GC_Objects,
 }
 
 @require_results
@@ -114,15 +114,14 @@ init :: proc(vm: ^VM, allocator := context.allocator) -> mem.Allocator_Error {
     vm.constants.allocator = vmem.arena_allocator(&vm.constants.arena)
     vm.constants.alloc_proc = type.allocate_constant
 
-    vm.gc_objects.allocator = allocator
-    vm.gc_objects.alloc_proc = allocate_gc_object
-    vm.gc_objects.grey_stack = make([dynamic]^type.Object, allocator)
-    vm.gc_objects.vm = vm
+    vm.gc.allocator = allocator
+    vm.gc.alloc_proc = allocate_gc_object
+    vm.gc.grey_stack = make([dynamic]^type.Object, allocator)
     return nil
 }
 
 deinit :: proc (vm: ^VM) {
-    free_gc_objects(vm.gc_objects)
+    free_gc_objects(vm.gc)
     delete(vm.stack)
     delete(vm.frames)
     delete(vm.call_info)
@@ -132,7 +131,7 @@ deinit :: proc (vm: ^VM) {
 
 run :: proc(vm: ^VM) -> (ok: bool) {
     frame := top_frame(vm)
-    FDE: for {
+    for {
         current_instruction := type.OpCode(read_byte(frame))
 
         when ODIN_DEBUG {
@@ -246,7 +245,7 @@ run :: proc(vm: ^VM) -> (ok: bool) {
                 runtime.DEFAULT_TEMP_ALLOCATOR_TEMP_GUARD()
                 chars := strings.concatenate([]string{b_string, a_string}, context.temp_allocator)
 
-                str, err := type.create_string(&vm.strings, chars, &vm.gc_objects.store)
+                str, err := type.create_string(&vm.strings, chars, &vm.gc.store)
                 if err != nil {
                     panic("Unable to concatenate string: ran out of memory")
                 }
@@ -282,8 +281,8 @@ run :: proc(vm: ^VM) -> (ok: bool) {
 
             obj := kv_store.(^type.Object)
             #partial switch obj.type {
-            case .Dictionary:
-                dict := cast(^type.Dictionary)obj
+            case .Table:
+                dict := cast(^type.Table)obj
                 dict.values[field] = value
             case .Module:
                 runtime_error(vm, "Cannot reasign fields of module '%s'.", (^type.Module)(obj).name)
@@ -303,8 +302,8 @@ run :: proc(vm: ^VM) -> (ok: bool) {
                 list := cast(^type.List)obj
                 i := validate_list_index(vm, index, len(list.elements)) or_return
                 push_stack(frame, list.elements[i])
-            case .Dictionary:
-                dict := cast(^type.Dictionary)obj
+            case .Table:
+                dict := cast(^type.Table)obj
                 push_stack(frame, dict.values[index])
             }
 
@@ -319,8 +318,8 @@ run :: proc(vm: ^VM) -> (ok: bool) {
                 list := cast(^type.List)obj
                 i := validate_list_index(vm, index, len(list.elements)) or_return
                 list.elements[i] = value
-            case .Dictionary:
-                dict := cast(^type.Dictionary)obj
+            case .Table:
+                dict := cast(^type.Table)obj
                 dict.values[index] = value
             }
 
@@ -339,7 +338,7 @@ run :: proc(vm: ^VM) -> (ok: bool) {
             }
 
             cap := to - from
-            slice, err := type.create_list(cap, cap, &vm.gc_objects.store)
+            slice, err := type.create_list(cap, cap, &vm.gc.store)
             if err != nil do panic("Failed memory allocation")
             copy(slice.elements[:], list.elements[from:to])
             // bug squashed: forgot to push the slice to the stack
@@ -424,7 +423,7 @@ run :: proc(vm: ^VM) -> (ok: bool) {
         case .Pre_Call:
             callee := frame.window[frame.top - 1]
             obj, is_obj := callee.(^type.Object);
-            if is_obj && (obj.type == .Function || obj.type == .Native_Function) {
+            if is_obj && (obj.type == .Proc || obj.type == .Native_Proc) {
                 add_call_info(vm, false, frame.top)
             } else {
                 runtime_error(vm, "Attempted to call non-callable value of type '%s'.", type.get_type(callee))
@@ -452,17 +451,17 @@ run :: proc(vm: ^VM) -> (ok: bool) {
             arg_count := frame.top - call_info.base - 1
 
             #partial switch callee.type {
-            case .Function:
-                function := cast(^type.Function)callee
+            case .Proc:
+                function := cast(^type.Procedure)callee
                 if arg_count != function.arity {
                     runtime_error(vm, "Expected %i arguments, got %i.", function.arity, arg_count)
                     return false
                 }
                 new_frame.function = function
 
-            case .Native_Function:
-                native := cast(^type.Native_Function)callee
-                results, err := native.function(frame.window[frame.top-arg_count:frame.top])
+            case .Native_Proc:
+                native := cast(^type.Native_Proc_Dep)callee
+                results, err := native.function(vm, frame.window[frame.top-arg_count:frame.top])
                 if message, ok := err.(string); ok {
                     runtime_error(vm, message)
                     return false
@@ -567,7 +566,7 @@ validate_field_selector :: proc(vm: ^VM, kv_store, field: type.Value) -> bool {
 @require_results
 initialise_dictionary :: proc(vm: ^VM, frame: ^Call_Frame, num_kv_pairs: int) -> bool {
     num_items := num_kv_pairs * 2
-    dict, err := type.create_dict(num_kv_pairs, &vm.gc_objects.store)
+    dict, err := type.create_dict(num_kv_pairs, &vm.gc.store)
     if err != nil {
         runtime_error(vm, "unable to allocate dict object: %s", err)
         return false
@@ -590,7 +589,7 @@ initialise_dictionary :: proc(vm: ^VM, frame: ^Call_Frame, num_kv_pairs: int) ->
 
 @require_results
 initialise_list :: proc(vm: ^VM, frame: ^Call_Frame, num_elems: int) -> bool {
-    list, err := type.create_list(0, num_elems, &vm.gc_objects.store)
+    list, err := type.create_list(0, num_elems, &vm.gc.store)
     if err != nil {
         runtime_error(vm, "unable to allocate list object: %s", err)
         return false
@@ -607,7 +606,7 @@ initialise_list :: proc(vm: ^VM, frame: ^Call_Frame, num_elems: int) -> bool {
 
 ensure_value_indexable :: proc(vm: ^VM, value: type.Value) -> (obj: ^type.Object, ok: bool) {
     obj, ok = value.(^type.Object)
-    if !ok || (obj.type != .List && obj.type != .Dictionary) {
+    if !ok || (obj.type != .List && obj.type != .Table) {
         runtime_error(vm, "can't index into a value of type '%s'.", type.get_type(value))
         return nil, false
     }

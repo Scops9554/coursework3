@@ -6,7 +6,7 @@ import "core:fmt"
 import "core:mem"
 
 GC_Objects :: struct {
-    using store: type.Obj_Store(GC_Objects),
+    using store: type.Obj_Store,
     next:        ^type.Object,
     allocations: u32,
     mark:        bool,
@@ -14,32 +14,33 @@ GC_Objects :: struct {
     heap_size:   u32,
     next_sweep:  u32,
     grey_stack:  [dynamic]^type.Object,
-    vm:          ^VM,
 }
 
 @require_results
 allocate_gc_object :: proc(
     size: int,
     tag: type.Object_Type,
-    gc: ^GC_Objects,
-) -> (obj: ^type.Object, err: mem.Allocator_Error) {
-    if ODIN_DEBUG || gc.heap_size >= gc.next_sweep {
-        collect_garbage(gc.vm)
+    vm: rawptr,
+) -> (
+    obj: ^type.Object, err: mem.Allocator_Error
+) {
+    vm := cast(^VM)vm
+    if ODIN_DEBUG || vm.gc.heap_size >= vm.gc.next_sweep {
+        collect_garbage(vm)
     }
 
-    obj = cast(^type.Object)mem.alloc(size, allocator=gc.allocator) or_return
-    obj^ = type.Object{tag, gc.mark, gc.next, &gc.allocator}
+    obj = cast(^type.Object)mem.alloc(size, allocator=vm.gc.allocator) or_return
+    obj^ = type.Object{tag, vm.gc.mark, vm.gc.next}
 
-    gc.next = obj
-    gc.count += 1
-    gc.heap_size += u32(size)
+    vm.gc.next = obj
+    vm.gc.count += 1
+    vm.gc.heap_size += u32(size)
 
     return obj, nil
 }
 
 free_gc_objects :: proc(gc: GC_Objects) {
     delete(gc.grey_stack)
-
     object := gc.next
     for object != nil {
         temp := object.next
@@ -50,18 +51,18 @@ free_gc_objects :: proc(gc: GC_Objects) {
 
 free_object :: proc(unreached: ^type.Object) {
     switch unreached.type {
-    case .String, .Native_Function:
+    case .String, .Native_Proc:
         free(unreached)
-    case .Function:
-        function := cast(^type.Function)unreached
+    case .Proc:
+        function := cast(^type.Procedure)unreached
         type.delete_chunk(&function.chunk)
         free(function)
     case .Module:
         module := cast(^type.Module)unreached
         delete(module.values)
         free(module)
-    case .Dictionary:
-        m := cast(^type.Dictionary)unreached
+    case .Table:
+        m := cast(^type.Table)unreached
         delete(m.values)
         free(m)
     case .List:
@@ -80,8 +81,8 @@ collect_garbage :: proc(vm: ^VM) {
 
     mark_object :: proc(vm: ^VM, obj: ^type.Object) {
         if obj == nil do return
-        obj.mark = vm.gc_objects.mark
-        append(&vm.gc_objects.grey_stack, obj)
+        obj.mark = vm.gc.mark
+        append(&vm.gc.grey_stack, obj)
     }
 
     for &value in vm.stack[:stack_top(vm^)] {
@@ -98,19 +99,19 @@ collect_garbage :: proc(vm: ^VM) {
         }
     }
 
-    for len(vm.gc_objects.grey_stack) > 0 {
-        obj := pop(&vm.gc_objects.grey_stack)
+    for len(vm.gc.grey_stack) > 0 {
+        obj := pop(&vm.gc.grey_stack)
         switch obj.type {
         case .String:
             // nothing
-        case .Function:
-            function := cast(^type.Function)obj
+        case .Proc:
+            function := cast(^type.Procedure)obj
             mark_object(vm, function.name)
             for value in function.chunk.constants {
                 mark_value(vm, value)
             }
-        case .Native_Function:
-            function := cast(^type.Native_Function)obj
+        case .Native_Proc:
+            function := cast(^type.Native_Proc_Dep)obj
             mark_object(vm, function.name)
         case .Module:
             module := cast(^type.Module)obj
@@ -118,8 +119,8 @@ collect_garbage :: proc(vm: ^VM) {
                 mark_value(vm, value)
                 mark_object(vm, name)
             }
-        case .Dictionary:
-            dict := cast(^type.Dictionary)obj
+        case .Table:
+            dict := cast(^type.Table)obj
             for name, &value in dict.values {
                 mark_value(vm, value)
                 mark_value(vm, name)
@@ -133,23 +134,23 @@ collect_garbage :: proc(vm: ^VM) {
     }
 
     previous: ^type.Object = nil
-    current := vm.gc_objects.next
+    current := vm.gc.next
 
     // delete unmarked objects
     for current != nil {
-        if current.mark == vm.gc_objects.mark {
+        if current.mark == vm.gc.mark {
             previous = current
             current = current.next
 
         } else {
-            vm.gc_objects.count -= 1
+            vm.gc.count -= 1
             unreached := current
             current = current.next
 
             if previous != nil {
                 previous.next = current
             } else {
-                vm.gc_objects.next = current
+                vm.gc.next = current
             }
 
             if type.is_string(unreached) {
@@ -163,5 +164,5 @@ collect_garbage :: proc(vm: ^VM) {
         }
     }
 
-    vm.gc_objects.mark = !vm.gc_objects.mark
+    vm.gc.mark = !vm.gc.mark
 }
